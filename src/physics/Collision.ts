@@ -7,6 +7,7 @@ import type {
   Vec3,
 } from '../types';
 import {
+  vec3Clone,
   vec3Cross,
   vec3Dot,
   vec3Len,
@@ -27,6 +28,7 @@ import {
   PADDLE_FRICTION,
   PADDLE_RESTITUTION,
   PADDLE_TANGENTIAL_RESTITUTION,
+  REALISTIC_TABLE_FRICTION,
   TABLE_EDGE_BEVEL,
   TABLE_FRICTION,
   TABLE_HALF_LENGTH,
@@ -135,14 +137,34 @@ function applyPlayerAssist(
   assistLevel: AssistLevel,
   targets?: ArcadeTarget[],
   isFeverSmash = false,
+  realisticSpin = false,
+  incomingSpin?: Vec3,
 ): void {
-  const blend = isFeverSmash ? 1.0 : assistLevel === 'casual' ? 0.98 : 0.92;
+  const blend = isFeverSmash
+    ? 1.0
+    : realisticSpin
+      ? assistLevel === 'casual'
+        ? 0.72
+        : 0.62
+      : assistLevel === 'casual'
+        ? 0.98
+        : 0.92;
   if (blend <= 0) return;
 
-  // Keep spin playful & readable (never punishing)
-  ball.spin.x = Math.max(-95, Math.min(85, -paddleVel.y * 14));
-  ball.spin.y = Math.max(-105, Math.min(105, paddleVel.x * 16));
-  ball.spin.z = 0;
+  // Compute player-generated spin from paddle brush
+  const brushSpinX = Math.max(-110, Math.min(100, -paddleVel.y * 14));
+  const brushSpinY = Math.max(-120, Math.min(120, paddleVel.x * 16));
+  if (realisticSpin && incomingSpin) {
+    // Carry through 25% of incoming spin reversal/continuity
+    ball.spin.x = Math.max(-135, Math.min(135, brushSpinX + incomingSpin.x * 0.25));
+    ball.spin.y = Math.max(-135, Math.min(135, brushSpinY + incomingSpin.y * 0.25));
+    // Realistic sidespin also imparts roll axis (spin.z) so balls visibly kick sideways off the table!
+    ball.spin.z = Math.max(-65, Math.min(65, ball.spin.y * 0.38));
+  } else {
+    ball.spin.x = Math.max(-95, Math.min(85, brushSpinX));
+    ball.spin.y = Math.max(-105, Math.min(105, brushSpinY));
+    ball.spin.z = 0;
+  }
 
   const swingPower = Math.hypot(paddleVel.x, paddleVel.y, Math.min(0, paddleVel.z));
   const aimOffset = paddleVel.x * 0.16;
@@ -191,7 +213,15 @@ function applyPlayerAssist(
     ball.spin.x = -125;
     const horizDist = Math.hypot(cornerX - ball.pos.x, feverZ - ball.pos.z);
     const flightTime = Math.max(0.32, Math.min(0.45, horizDist / 8.2));
-    ball.vel = solveShotVelocity(ball.pos, cornerX, feverZ, ball.spin, flightTime, 0.068);
+    ball.vel = solveShotVelocity(
+      ball.pos,
+      cornerX,
+      feverZ,
+      ball.spin,
+      flightTime,
+      0.068,
+      realisticSpin,
+    );
     return;
   }
 
@@ -219,9 +249,60 @@ function applyPlayerAssist(
     }
   }
 
+  let spinVyOffset = 0;
+  let solveSpin = ball.spin;
+  if (realisticSpin && incomingSpin) {
+    // Eat incoming spin (吃旋转): ball approaching player (+Z) has:
+    //   topspin -> incomingSpin.x > 0  (pops UP/LONG unless player presses down/forward)
+    //   backspin -> incomingSpin.x < 0 (dives DOWN/SHORT unless player brushes UP)
+    //   sidespin -> incomingSpin.y != 0 (deflects laterally unless player sweeps oppositely)
+    const spinPenaltyScale = assistLevel === 'casual' ? 0.5 : 1.0;
+
+    if (incomingSpin.x < -15) {
+      const backAmt = Math.min(1, Math.abs(incomingSpin.x) / 95);
+      const liftCounter = Math.max(0, Math.min(1, (paddleVel.y - 0.6) / 3.8));
+      const netEat = backAmt * (1 - liftCounter) * spinPenaltyScale;
+      spinVyOffset -= netEat * 0.65;
+      targetZ += netEat * 0.34;
+    } else if (incomingSpin.x > 15) {
+      const topAmt = Math.min(1, incomingSpin.x / 95);
+      const pressCounter = Math.max(0, Math.min(1, (1.0 - paddleVel.y) / 3.2));
+      const netEat = topAmt * (1 - pressCounter) * spinPenaltyScale;
+      spinVyOffset += netEat * 0.55;
+      targetZ -= netEat * 0.32;
+    }
+
+    if (Math.abs(incomingSpin.y) > 15) {
+      const sideAmt = Math.max(-1.2, Math.min(1.2, incomingSpin.y / 90));
+      // Countering side sweep opposite to spin deflection reduces error
+      const counter = Math.max(-1, Math.min(1, paddleVel.x / 3.6));
+      const residual = sideAmt + counter * 0.65;
+      finalTargetX = Math.max(
+        -TABLE_HALF_WIDTH * 1.18,
+        Math.min(TABLE_HALF_WIDTH * 1.18, finalTargetX + residual * 0.38 * spinPenaltyScale),
+      );
+    }
+
+    // Leave 75% of the outgoing Magnus curve UNCOMPENSATED so sidespin/topspin genuinely bend in flight!
+    solveSpin = {
+      x: ball.spin.x * 0.25,
+      y: ball.spin.y * 0.25,
+      z: 0,
+    };
+  }
+
   const horizDist = Math.hypot(finalTargetX - ball.pos.x, targetZ - ball.pos.z);
   const flightTime = Math.max(0.38, Math.min(0.76, horizDist / targetSpeed));
-  const idealVel = solveShotVelocity(ball.pos, finalTargetX, targetZ, ball.spin, flightTime, netClearance);
+  const idealVel = solveShotVelocity(
+    ball.pos,
+    finalTargetX,
+    targetZ,
+    solveSpin,
+    flightTime,
+    netClearance,
+    realisticSpin,
+  );
+  idealVel.y += spinVyOffset;
 
   ball.vel.x = ball.vel.x * (1 - blend) + idealVel.x * blend;
   ball.vel.y = ball.vel.y * (1 - blend) + idealVel.y * blend;
@@ -238,6 +319,7 @@ export interface CollisionStepContext {
   targets?: ArcadeTarget[];
   feverReady?: boolean;
   ignorePlayerPaddle?: boolean;
+  realisticSpin?: boolean;
   subDt: number;
 }
 
@@ -329,6 +411,7 @@ export function stepCollisions(ctx: CollisionStepContext): CollisionStepResult {
       effPadVel = vec3Scale(effPadVel, 24 / padSpeed);
     }
 
+    const incomingSpin = vec3Clone(ball.spin);
     let result = resolveSurfaceImpact(
       ball.vel,
       ball.spin,
@@ -366,10 +449,18 @@ export function stepCollisions(ctx: CollisionStepContext): CollisionStepResult {
       ball.pos.z += faceNormal.z * push;
     }
 
-    // Fun-first arcade steering for player + Fever Smash overdrive
+    // Fun-first arcade steering for player + Fever Smash overdrive + optional realistic spin reception
     const triggerFever = Boolean(ctx.feverReady && paddle.owner === 'player');
     if (paddle.owner === 'player') {
-      applyPlayerAssist(ball, effPadVel, assistLevel, targets, triggerFever);
+      applyPlayerAssist(
+        ball,
+        effPadVel,
+        assistLevel,
+        targets,
+        triggerFever,
+        Boolean(ctx.realisticSpin),
+        incomingSpin,
+      );
     }
 
     paddleCooldowns[paddle.owner] = 0.08;
@@ -499,7 +590,7 @@ export function stepCollisions(ctx: CollisionStepContext): CollisionStepResult {
         { x: 0, y: 0, z: 0 },
         normal,
         TABLE_RESTITUTION,
-        TABLE_FRICTION,
+        ctx.realisticSpin ? REALISTIC_TABLE_FRICTION : TABLE_FRICTION,
         0,
       );
 

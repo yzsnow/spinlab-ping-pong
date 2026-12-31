@@ -7,6 +7,8 @@ import {
   DRAG_COEFF,
   GRAVITY,
   MAGNUS_COEFF,
+  REALISTIC_MAGNUS_COEFF,
+  REALISTIC_SPIN_DECAY,
   SPIN_DECAY,
 } from './constants';
 
@@ -72,6 +74,8 @@ export function vec3Lerp(a: Vec3, b: Vec3, t: number): Vec3 {
 
 const DRAG_FACTOR = (0.5 * AIR_DENSITY * DRAG_COEFF * BALL_AREA) / BALL_MASS;
 const MAGNUS_FACTOR = (MAGNUS_COEFF * AIR_DENSITY * BALL_AREA * BALL_RADIUS) / BALL_MASS;
+const REALISTIC_MAGNUS_FACTOR =
+  (REALISTIC_MAGNUS_COEFF * AIR_DENSITY * BALL_AREA * BALL_RADIUS) / BALL_MASS;
 
 /**
  * Total aerodynamic + gravitational acceleration on a spinning table-tennis ball.
@@ -80,9 +84,10 @@ const MAGNUS_FACTOR = (MAGNUS_COEFF * AIR_DENSITY * BALL_AREA * BALL_RADIUS) / B
  *   - Moving toward AI (v.z < 0): backspin has spin.x > 0 (Magnus upward +Y)
  *   - Moving toward AI (v.z < 0): left-curving sidespin has spin.y > 0 (Magnus -X)
  */
-export function computeAcceleration(vel: Vec3, spin: Vec3): Vec3 {
+export function computeAcceleration(vel: Vec3, spin: Vec3, realisticSpin = false): Vec3 {
   const speed = vec3Len(vel);
   const dragScale = -DRAG_FACTOR * speed;
+  const magnusFactor = realisticSpin ? REALISTIC_MAGNUS_FACTOR : MAGNUS_FACTOR;
 
   // cross(spin, vel)
   const mx = spin.y * vel.z - spin.z * vel.y;
@@ -90,9 +95,9 @@ export function computeAcceleration(vel: Vec3, spin: Vec3): Vec3 {
   const mz = spin.x * vel.y - spin.y * vel.x;
 
   return {
-    x: dragScale * vel.x + MAGNUS_FACTOR * mx,
-    y: -GRAVITY + dragScale * vel.y + MAGNUS_FACTOR * my,
-    z: dragScale * vel.z + MAGNUS_FACTOR * mz,
+    x: dragScale * vel.x + magnusFactor * mx,
+    y: -GRAVITY + dragScale * vel.y + magnusFactor * my,
+    z: dragScale * vel.z + magnusFactor * mz,
   };
 }
 
@@ -100,34 +105,40 @@ export function computeAcceleration(vel: Vec3, spin: Vec3): Vec3 {
  * 4th-order Runge-Kutta integration for ball position & velocity,
  * with exponential air damping on angular spin velocity.
  */
-export function integrateBallRK4(pos: Vec3, vel: Vec3, spin: Vec3, dt: number): void {
+export function integrateBallRK4(
+  pos: Vec3,
+  vel: Vec3,
+  spin: Vec3,
+  dt: number,
+  realisticSpin = false,
+): void {
   const halfDt = dt * 0.5;
 
   const k1x = vel.x;
   const k1y = vel.y;
   const k1z = vel.z;
-  const a1 = computeAcceleration(vel, spin);
+  const a1 = computeAcceleration(vel, spin, realisticSpin);
 
   const v2 = {
     x: vel.x + a1.x * halfDt,
     y: vel.y + a1.y * halfDt,
     z: vel.z + a1.z * halfDt,
   };
-  const a2 = computeAcceleration(v2, spin);
+  const a2 = computeAcceleration(v2, spin, realisticSpin);
 
   const v3 = {
     x: vel.x + a2.x * halfDt,
     y: vel.y + a2.y * halfDt,
     z: vel.z + a2.z * halfDt,
   };
-  const a3 = computeAcceleration(v3, spin);
+  const a3 = computeAcceleration(v3, spin, realisticSpin);
 
   const v4 = {
     x: vel.x + a3.x * dt,
     y: vel.y + a3.y * dt,
     z: vel.z + a3.z * dt,
   };
-  const a4 = computeAcceleration(v4, spin);
+  const a4 = computeAcceleration(v4, spin, realisticSpin);
 
   const sixthDt = dt / 6;
   pos.x += sixthDt * (k1x + 2 * v2.x + 2 * v3.x + v4.x);
@@ -138,7 +149,7 @@ export function integrateBallRK4(pos: Vec3, vel: Vec3, spin: Vec3, dt: number): 
   vel.y += sixthDt * (a1.y + 2 * a2.y + 2 * a3.y + a4.y);
   vel.z += sixthDt * (a1.z + 2 * a2.z + 2 * a3.z + a4.z);
 
-  const decay = Math.exp(-SPIN_DECAY * dt);
+  const decay = Math.exp(-(realisticSpin ? REALISTIC_SPIN_DECAY : SPIN_DECAY) * dt);
   spin.x *= decay;
   spin.y *= decay;
   spin.z *= decay;

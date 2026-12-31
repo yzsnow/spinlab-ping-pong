@@ -146,6 +146,7 @@ export interface ShotTelemetry {
   speedKmh: number;
   spinRevPerSec: number;
   spinType: SpinType;
+  incomingSpinHint?: string | null;
   landingPoint?: { x: number; z: number; owner?: 'player' | 'ai' | 'launcher' | null };
 }
 
@@ -166,6 +167,7 @@ export interface GameSettings {
   muted: boolean;
   feverEnabled: boolean;
   crowdAudioEnabled: boolean;
+  realisticSpin: boolean;
 }
 
 export function detectDefaultControlMode(): ControlMode {
@@ -189,6 +191,7 @@ export const DEFAULT_SETTINGS: GameSettings = {
   muted: false,
   feverEnabled: true,
   crowdAudioEnabled: true,
+  realisticSpin: false,
 };
 
 export interface PracticeConfig {

@@ -496,6 +496,7 @@ export class GameEngine {
           this.settings.assistLevel,
           spinKey,
           this.settings.controlMode,
+          this.settings.realisticSpin,
         );
         if (res.served) {
           this.handleServeLaunchedVisuals(
@@ -617,7 +618,15 @@ export class GameEngine {
     // 1b. Pre-compute strike-plane intercept at z = 1.42
     const incomingIntercept =
       this.ball.active && this.ball.vel.z > 0.35
-        ? predictInterceptAtZ(this.ball.pos, this.ball.vel, this.ball.spin, 1.42, 1.4)
+        ? predictInterceptAtZ(
+            this.ball.pos,
+            this.ball.vel,
+            this.ball.spin,
+            1.42,
+            1.4,
+            1 / 120,
+            this.settings.realisticSpin,
+          )
         : null;
 
     // 2. Player paddle state
@@ -673,7 +682,7 @@ export class GameEngine {
       }
 
       const { requestAIServe } = this.matchMode.tick(dt, this.ball, playerPaddle.pos.x);
-      if (requestAIServe && this.aiOpponent.performServe(this.ball, aiDiff)) {
+      if (requestAIServe && this.aiOpponent.performServe(this.ball, aiDiff, this.settings.realisticSpin)) {
         this.matchMode.markAIServeLaunched();
         this.aiPaddleVis.triggerImpactFlash();
         this.sound.playPaddleHit(6.5, 4);
@@ -702,6 +711,7 @@ export class GameEngine {
             this.settings.assistLevel,
             spinKey,
             this.settings.controlMode,
+            this.settings.realisticSpin,
           );
           if (hit.served) {
             this.handleServeLaunchedVisuals(
@@ -718,6 +728,7 @@ export class GameEngine {
               this.settings.assistLevel,
               spinKey,
               this.settings.controlMode,
+              this.settings.realisticSpin,
             );
             if (clickHit.served) {
               this.handleServeLaunchedVisuals(
@@ -736,6 +747,7 @@ export class GameEngine {
         this.ball,
         aiDiff,
         this.matchMode.phase === 'RALLY' || this.matchMode.phase === 'SERVE_IN_FLIGHT',
+        this.settings.realisticSpin,
       );
     } else if (this.mode === 'arcade') {
       this.arcadeMode.tick(dt, this.ball);
@@ -780,7 +792,7 @@ export class GameEngine {
         }
 
         const prevPos = vec3Clone(this.ball.pos);
-        integrateBallRK4(this.ball.pos, this.ball.vel, this.ball.spin, FIXED_DT);
+        integrateBallRK4(this.ball.pos, this.ball.vel, this.ball.spin, FIXED_DT, this.settings.realisticSpin);
 
         const colRes = stepCollisions({
           ball: this.ball,
@@ -795,6 +807,7 @@ export class GameEngine {
             isMatchLike &&
             this.matchMode.phase === 'SERVE_TOSS' &&
             !this.matchMode.isTossStrikeWindowOpen(),
+          realisticSpin: this.settings.realisticSpin,
           subDt: FIXED_DT,
         });
         this.netCooldown = colRes.netCooldown;
@@ -836,7 +849,14 @@ export class GameEngine {
     // 5. Update 3D visuals
     const landing =
       this.ball.active && this.ball.vel.z > 0.5
-        ? predictTableLanding(this.ball.pos, this.ball.vel, this.ball.spin)
+        ? predictTableLanding(
+            this.ball.pos,
+            this.ball.vel,
+            this.ball.spin,
+            1.6,
+            1 / 120,
+            this.settings.realisticSpin,
+          )
         : null;
 
     const isServeReady =
@@ -900,7 +920,7 @@ export class GameEngine {
   ): void {
     if (ev.type === 'paddle') {
       if (ev.owner === 'ai' && isMatchLike) {
-        this.aiOpponent.applySmartReturn(this.ball, aiDiff);
+        this.aiOpponent.applySmartReturn(this.ball, aiDiff, this.settings.realisticSpin);
         this.aiPaddleVis.triggerImpactFlash();
       } else {
         this.playerPaddleVis.triggerImpactFlash();
@@ -985,13 +1005,26 @@ export class GameEngine {
 
   emitHud(): void {
     const lv = this.profile.getLevelInfo();
+    let incomingSpinHint: string | null = null;
+    if (this.ball.active && this.ball.vel.z > 0.45) {
+      const info = classifySpin(this.ball.vel, this.ball.spin);
+      if (info.revPerSec >= 6) {
+        if (info.spinType === 'backspin') {
+          incomingSpinHint = this.settings.realisticSpin ? '↓ 下旋来球 · 上提' : '↓ 下旋来球';
+        } else if (info.spinType === 'topspin') {
+          incomingSpinHint = this.settings.realisticSpin ? '↑ 上旋来球 · 压拍' : '↑ 上旋来球';
+        } else if (info.spinType === 'sidespin') {
+          incomingSpinHint = this.settings.realisticSpin ? '⇄ 侧旋来球 · 反向拨' : '⇄ 侧旋来球';
+        }
+      }
+    }
     this.callbacks.onHudUpdate({
       mode: this.mode,
       paused: this.paused,
       inLobby: this.inLobby,
       feverEnergy: Math.round(this.feverEnergy),
       feverReady: this.isFeverReady(),
-      telemetry: { ...this.telemetry },
+      telemetry: { ...this.telemetry, incomingSpinHint },
       match: this.matchMode.getSnapshot(this.settings.controlMode),
       arcade: this.arcadeMode.getSnapshot(),
       practice: {

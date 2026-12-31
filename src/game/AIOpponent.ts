@@ -102,7 +102,7 @@ export class AIOpponent {
    * Executes a realistic physical serve by launching the ball directly from the AI side
    * with a clean bounce on the AI half first, using fancy spin based on spinStyle & difficulty.
    */
-  performServe(ball: BallState, difficulty: AIDifficulty): boolean {
+  performServe(ball: BallState, difficulty: AIDifficulty, realisticSpin = false): boolean {
     if (this.serveCooldown > 0) return false;
     const profile = AI_PROFILES[difficulty];
     const startX = (Math.random() - 0.5) * 0.48;
@@ -139,7 +139,7 @@ export class AIOpponent {
     const startPos = { x: startX, y: 1.04, z: -1.28 };
     const ownBounceZ = -0.62;
     ball.pos = { ...startPos };
-    ball.vel = solveServeVelocity(startPos, ownBounceZ, targetX, targetZ, spin);
+    ball.vel = solveServeVelocity(startPos, ownBounceZ, targetX, targetZ, spin, realisticSpin);
     ball.spin = spin;
     ball.active = true;
     ball.resting = false;
@@ -160,11 +160,29 @@ export class AIOpponent {
    * Direct realistic return velocity applied when AI makes clean paddle contact,
    * using the aerodynamics-aware RK4 solver so returns NEVER slam into the net.
    */
-  applySmartReturn(ball: BallState, difficulty: AIDifficulty): void {
+  applySmartReturn(ball: BallState, difficulty: AIDifficulty, realisticSpin = false): void {
     const profile = AI_PROFILES[difficulty];
+    const incomingSpinX = ball.spin.x;
+    const incomingSpinY = ball.spin.y;
     const spread = difficulty === 'rookie' ? 0.28 : difficulty === 'club' ? 0.46 : difficulty === 'pro' ? 0.64 : 0.74;
-    const targetX = (Math.random() * 2 - 1) * TABLE_HALF_WIDTH * spread;
-    const targetZ = 0.56 + Math.random() * 0.44; // Safe in-bounds landing zone on player half
+    let targetX = (Math.random() * 2 - 1) * TABLE_HALF_WIDTH * spread;
+    let targetZ = 0.56 + Math.random() * 0.44; // Safe in-bounds landing zone on player half
+
+    // When realisticSpin is enabled, heavy player spin realistically deflects AI returns!
+    if (realisticSpin) {
+      const errorScale =
+        difficulty === 'rookie'
+          ? 0.9
+          : difficulty === 'club'
+            ? 0.55
+            : difficulty === 'pro'
+              ? 0.25
+              : 0.1;
+      targetX += clamp(incomingSpinY / 95, -1.2, 1.2) * 0.28 * errorScale;
+      targetZ += clamp(-incomingSpinX / 95, -1.0, 1.0) * 0.22 * errorScale;
+      targetX = clamp(targetX, -TABLE_HALF_WIDTH * 1.12, TABLE_HALF_WIDTH * 1.12);
+      targetZ = clamp(targetZ, 0.36, 1.48);
+    }
 
     const isHighBall = ball.pos.y > 1.14 && Math.random() < profile.smashChance;
     const spinStrength = (26 + profile.spinBias * 52) * (0.75 + Math.random() * 0.45);
@@ -199,14 +217,31 @@ export class AIOpponent {
     const flightTime = isHighBall ? baseFlight * 0.85 : baseFlight * (0.94 + Math.random() * 0.12);
     const clearance = difficulty === 'rookie' || difficulty === 'club' ? 0.115 : isHighBall ? 0.065 : 0.095;
 
-    ball.vel = solveShotVelocity(ball.pos, targetX, targetZ, spin, flightTime, clearance);
+    const solveSpin = realisticSpin
+      ? { x: spin.x * 0.3, y: spin.y * 0.3, z: 0 }
+      : spin;
+    ball.vel = solveShotVelocity(
+      ball.pos,
+      targetX,
+      targetZ,
+      solveSpin,
+      flightTime,
+      clearance,
+      realisticSpin,
+    );
     ball.spin = spin;
     ball.isFeverShot = false;
     ball.isPerfectServe = false;
     this.swingImpulseTimer = 0.14;
   }
 
-  update(dt: number, ball: BallState, difficulty: AIDifficulty, active: boolean): void {
+  update(
+    dt: number,
+    ball: BallState,
+    difficulty: AIDifficulty,
+    active: boolean,
+    realisticSpin = false,
+  ): void {
     vec3Copy(this.paddle.prevPos, this.paddle.pos);
     vec3Copy(this.paddle.prevNormal, this.paddle.normal);
     this.serveCooldown = Math.max(0, this.serveCooldown - dt);
@@ -226,7 +261,15 @@ export class AIOpponent {
 
       this.reactionTimer = Math.max(0, this.reactionTimer - dt);
       if (this.reactionTimer <= 0) {
-        const intercept = predictInterceptAtZ(ball.pos, ball.vel, ball.spin, this.lockedStrikeZ, 1.3);
+        const intercept = predictInterceptAtZ(
+          ball.pos,
+          ball.vel,
+          ball.spin,
+          this.lockedStrikeZ,
+          1.3,
+          1 / 120,
+          realisticSpin,
+        );
         if (intercept) {
           this.targetPos.x = clamp(
             intercept.pos.x + this.aimOffsetX,

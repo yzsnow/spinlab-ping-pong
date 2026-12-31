@@ -3,6 +3,7 @@ import { integrateBallRK4, vec3Clone } from './BallPhysics';
 import {
   BALL_RADIUS,
   NET_TOP_Y,
+  REALISTIC_TABLE_FRICTION,
   TABLE_FRICTION,
   TABLE_HALF_LENGTH,
   TABLE_HALF_WIDTH,
@@ -34,6 +35,7 @@ export function predictTableLanding(
   spin: Vec3,
   maxTime = 1.6,
   dt = 1 / 120,
+  realisticSpin = false,
 ): PredictedLanding | null {
   const p = vec3Clone(pos);
   const v = vec3Clone(vel);
@@ -45,7 +47,7 @@ export function predictTableLanding(
     const prevY = p.y;
     const prevX = p.x;
     const prevZ = p.z;
-    integrateBallRK4(p, v, s, dt);
+    integrateBallRK4(p, v, s, dt, realisticSpin);
 
     if (prevY >= targetY && p.y <= targetY && v.y < 0) {
       const denom = prevY - p.y;
@@ -80,6 +82,7 @@ export function predictInterceptAtZ(
   targetZ: number,
   maxTime = 1.5,
   dt = 1 / 120,
+  realisticSpin = false,
 ): PredictedIntercept | null {
   const p = vec3Clone(pos);
   const v = vec3Clone(vel);
@@ -90,9 +93,9 @@ export function predictInterceptAtZ(
   const steps = Math.ceil(maxTime / dt);
   for (let i = 1; i <= steps; i++) {
     const prevPos = vec3Clone(p);
-    integrateBallRK4(p, v, s, dt);
+    integrateBallRK4(p, v, s, dt, realisticSpin);
 
-    // Simple table bounce approximation (with mild spin coupling for AI realism)
+    // Simple table bounce approximation (stronger spin coupling when realisticSpin is on)
     if (
       prevPos.y >= targetY &&
       p.y <= targetY &&
@@ -102,9 +105,9 @@ export function predictInterceptAtZ(
     ) {
       p.y = targetY + 0.001;
       v.y = -v.y * TABLE_RESTITUTION;
-      // Approximate spin kick on table
-      v.z -= s.x * 0.0032;
-      v.x += s.y * 0.0024;
+      const kickScale = realisticSpin ? 2.4 : 1.0;
+      v.z -= s.x * 0.0032 * kickScale;
+      v.x += s.y * 0.0024 * kickScale;
       s.x *= 0.85;
       s.y *= 0.85;
       if ((targetZ < 0 && p.z < 0) || (targetZ > 0 && p.z > 0)) {
@@ -146,6 +149,7 @@ function simulateShotLanding(
   spin: Vec3,
   maxTime = 1.6,
   dt = 1 / 120,
+  realisticSpin = false,
 ): { landX: number; landZ: number; flightTime: number; yAtNet: number | null } {
   const p = vec3Clone(startPos);
   const v = vec3Clone(vel);
@@ -158,7 +162,7 @@ function simulateShotLanding(
     const prevX = p.x;
     const prevY = p.y;
     const prevZ = p.z;
-    integrateBallRK4(p, v, s, dt);
+    integrateBallRK4(p, v, s, dt, realisticSpin);
 
     if (yAtNet === null && prevZ * p.z <= 0) {
       const dz = p.z - prevZ;
@@ -195,6 +199,7 @@ export function solveShotVelocity(
   spin: Vec3,
   flightTime: number,
   minNetClearance = 0.075,
+  realisticSpin = false,
 ): Vec3 {
   const clampedT = Math.max(0.26, Math.min(0.88, flightTime));
   const dy = TABLE_HEIGHT + BALL_RADIUS - startPos.y;
@@ -205,7 +210,14 @@ export function solveShotVelocity(
   };
 
   for (let iter = 0; iter < 8; iter++) {
-    const sim = simulateShotLanding(startPos, vel, spin, Math.max(1.2, clampedT * 2.2), 1 / 120);
+    const sim = simulateShotLanding(
+      startPos,
+      vel,
+      spin,
+      Math.max(1.2, clampedT * 2.2),
+      1 / 120,
+      realisticSpin,
+    );
     const errX = targetX - sim.landX;
     const errZ = targetZ - sim.landZ;
     const errT = clampedT - sim.flightTime;
@@ -245,6 +257,7 @@ function simulateServePath(
   spin: Vec3,
   serverSignZ: number, // -1 for AI (-Z), +1 for player (+Z)
   dt = 1 / 120,
+  realisticSpin = false,
 ): {
   ownBounceZ: number | null;
   recvLandX: number | null;
@@ -264,7 +277,7 @@ function simulateServePath(
     const prevX = p.x;
     const prevY = p.y;
     const prevZ = p.z;
-    integrateBallRK4(p, v, s, dt);
+    integrateBallRK4(p, v, s, dt, realisticSpin);
 
     if (yAtNet === null && prevZ * p.z <= 0) {
       const dz = p.z - prevZ;
@@ -290,7 +303,7 @@ function simulateServePath(
           { x: 0, y: 0, z: 0 },
           { x: 0, y: 1, z: 0 },
           TABLE_RESTITUTION,
-          TABLE_FRICTION,
+          realisticSpin ? REALISTIC_TABLE_FRICTION : TABLE_FRICTION,
           0,
         );
       } else {
@@ -314,6 +327,7 @@ export function solveServeVelocity(
   targetX: number,
   targetZ: number,
   spin: Vec3,
+  realisticSpin = false,
 ): Vec3 {
   const serverSignZ = startPos.z < 0 ? -1 : 1;
   const dirZ = -serverSignZ; // toward receiver
@@ -333,7 +347,7 @@ export function solveServeVelocity(
   };
 
   for (let iter = 0; iter < 16; iter++) {
-    const sim = simulateServePath(startPos, vel, spin, serverSignZ, 1 / 120);
+    const sim = simulateServePath(startPos, vel, spin, serverSignZ, 1 / 120, realisticSpin);
 
     // Adjust own-side bounce distance via vy
     if (sim.ownBounceZ === null) {

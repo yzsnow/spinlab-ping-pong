@@ -53,26 +53,38 @@ export class BallVisuals {
   private tmpAxis = new THREE.Vector3();
 
   constructor(scene: THREE.Scene) {
-    // High-contrast 3-star ball texture so ball rotation is crisp & visible
+    // High-contrast 3-star ball texture with equatorial band & pole dots so spin axis is unmistakable
     const c = document.createElement('canvas');
-    c.width = 256;
-    c.height = 128;
+    c.width = 512;
+    c.height = 256;
     const ctx = c.getContext('2d')!;
     ctx.fillStyle = '#fff9ee';
-    ctx.fillRect(0, 0, 256, 128);
+    ctx.fillRect(0, 0, 512, 256);
 
     ctx.fillStyle = '#f97316';
-    ctx.fillRect(0, 58, 256, 12);
+    ctx.fillRect(0, 118, 512, 20);
+    ctx.fillStyle = '#0f172a';
+    ctx.fillRect(0, 112, 512, 6);
+    ctx.fillRect(0, 138, 512, 6);
+
+    // Pole stripes for crisp rotation perception
+    ctx.fillStyle = '#0284c7';
+    ctx.fillRect(0, 0, 512, 16);
+    ctx.fillStyle = '#e11d48';
+    ctx.fillRect(0, 240, 512, 16);
 
     ctx.fillStyle = '#0f172a';
-    ctx.font = 'bold 24px sans-serif';
+    ctx.font = 'bold 42px sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText('★★★', 64, 34);
-    ctx.fillText('SPIN', 192, 96);
+    ctx.fillText('★★★', 128, 66);
+    ctx.fillText('★★★', 384, 66);
+    ctx.fillText('SPIN', 128, 192);
+    ctx.fillText('LAB', 384, 192);
 
     const ballTex = new THREE.CanvasTexture(c);
     ballTex.colorSpace = THREE.SRGBColorSpace;
+    ballTex.anisotropy = 4;
 
     const ballMat = new THREE.MeshStandardMaterial({
       map: ballTex,
@@ -262,11 +274,14 @@ export class BallVisuals {
     this.mesh.visible = (ball.active || isServeReady || isServeToss) && fade > 0.02;
     this.mesh.position.set(ball.pos.x, ball.pos.y, ball.pos.z);
 
-    // Skill-ball energy aura (Fever Smash = blazing orange-gold fire; Perfect Serve = electric cyan-gold!)
+    // Skill-ball energy aura (Fever Smash / Perfect Serve) + subtle spin tint on incoming heavy spin
     const isFever = Boolean(ball.active && ball.isFeverShot && fade > 0.25);
     const isPerfect = Boolean(ball.active && ball.isPerfectServe && !isFever && fade > 0.25);
+    const spinInfo = classifySpin(ball.vel, ball.spin);
+    const hasHeavyIncomingSpin =
+      ball.active && ball.vel.z > 0.4 && spinInfo.revPerSec >= 8 && !isFever && !isPerfect && fade > 0.35;
     const hasSkillAura = isFever || isPerfect;
-    this.auraMesh.visible = hasSkillAura;
+    this.auraMesh.visible = hasSkillAura || hasHeavyIncomingSpin;
     this.auraRing.visible = hasSkillAura;
     const ballMat = this.mesh.material as THREE.MeshStandardMaterial;
     const needFadeTransparent = fade < 0.99;
@@ -300,6 +315,14 @@ export class BallVisuals {
         ballMat.emissive.set('#38bdf8');
         ballMat.emissiveIntensity = 0.72;
       }
+    } else if (hasHeavyIncomingSpin) {
+      this.auraMesh.position.set(ball.pos.x, ball.pos.y, ball.pos.z);
+      this.auraMesh.scale.setScalar(0.84 + Math.sin(nowSec * 16) * 0.08);
+      const auraMat = this.auraMesh.material as THREE.MeshBasicMaterial;
+      auraMat.color.copy(SPIN_COLORS[spinInfo.spinType]);
+      auraMat.opacity = 0.24;
+      ballMat.emissive.copy(SPIN_COLORS[spinInfo.spinType]);
+      ballMat.emissiveIntensity = 0.26;
     } else {
       ballMat.emissive.set('#ffedd5');
       ballMat.emissiveIntensity = 0.14;

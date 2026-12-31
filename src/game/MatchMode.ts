@@ -194,6 +194,7 @@ export class MatchMode {
     assistLevel: AssistLevel,
     spinKey: ServeSpinKey = 'none',
     controlMode: ControlMode = 'mouse',
+    realisticSpin = false,
   ): {
     served: boolean;
     perfect: boolean;
@@ -253,6 +254,7 @@ export class MatchMode {
       assistLevel,
       spinKey,
       controlMode,
+      realisticSpin,
     );
   }
 
@@ -266,6 +268,7 @@ export class MatchMode {
     assistLevel: AssistLevel = 'casual',
     spinKey: ServeSpinKey = 'none',
     controlMode: ControlMode = 'mouse',
+    realisticSpin = false,
   ): {
     served: boolean;
     perfect: boolean;
@@ -293,6 +296,7 @@ export class MatchMode {
       assistLevel,
       spinKey,
       controlMode,
+      realisticSpin,
     );
   }
 
@@ -395,6 +399,7 @@ export class MatchMode {
     assistLevel: AssistLevel = 'casual',
     spinKey: ServeSpinKey = 'none',
     controlMode: ControlMode = 'mouse',
+    realisticSpin = false,
   ): {
     served: boolean;
     perfect: boolean;
@@ -437,10 +442,18 @@ export class MatchMode {
 
     if (this.simplifiedServe) {
       const flightTime = isPerfect ? Math.max(0.38, 0.48 - power * 0.08) : 0.62 - power * 0.12;
-      ball.vel = solveShotVelocity(startPos, targetX, targetZ, spin, flightTime, isPerfect ? 0.075 : 0.105);
+      ball.vel = solveShotVelocity(
+        startPos,
+        targetX,
+        targetZ,
+        spin,
+        flightTime,
+        isPerfect ? 0.075 : 0.105,
+        realisticSpin,
+      );
     } else {
       const ownBounceZ = isPerfect ? 0.56 : 0.66;
-      ball.vel = solveServeVelocity(startPos, ownBounceZ, targetX, targetZ, spin);
+      ball.vel = solveServeVelocity(startPos, ownBounceZ, targetX, targetZ, spin, realisticSpin);
       if (faultNetClip) {
         ball.vel.z *= 0.74;
         ball.vel.y += 0.32;

@@ -5,6 +5,7 @@ import {
   BALL_RADIUS,
   FIXED_DT,
   PADDLE_RADIUS,
+  REALISTIC_TABLE_FRICTION,
   TABLE_FRICTION,
   TABLE_HEIGHT,
   TABLE_RESTITUTION,
@@ -174,5 +175,59 @@ describe('SpinLab 480Hz Ping-Pong Physics', () => {
     expect(vel.z).toBeLessThan(0);
     // Moving toward -Z -> topspin is negative spin.x
     expect(spin.x).toBeLessThan(-40);
+  });
+
+  it('produces stronger table sidespin kick when realisticSpin is enabled', () => {
+    // spin.z (roll/side-axis spin) creates lateral contact kick on horizontal table normal (0, 1, 0)
+    const arcadeV = { x: 0, y: -2.2, z: -5.0 };
+    const arcadeS = { x: 0, y: 0, z: 120 };
+    resolveSurfaceImpact(arcadeV, arcadeS, { x: 0, y: 0, z: 0 }, { x: 0, y: 1, z: 0 }, TABLE_RESTITUTION, TABLE_FRICTION, 0);
+
+    const realV = { x: 0, y: -2.2, z: -5.0 };
+    const realS = { x: 0, y: 0, z: 120 };
+    resolveSurfaceImpact(realV, realS, { x: 0, y: 0, z: 0 }, { x: 0, y: 1, z: 0 }, TABLE_RESTITUTION, REALISTIC_TABLE_FRICTION, 0);
+
+    expect(Math.abs(realV.x)).toBeGreaterThan(Math.abs(arcadeV.x) * 2.5);
+  });
+
+  it('applies authentic incoming spin reception (backspin drop & sidespin deflection) in realistic mode', () => {
+    const runHit = (incomingSpin: { x: number; y: number; z: number }, paddleVel: { x: number; y: number; z: number }) => {
+      const ball = createBallState();
+      ball.pos = { x: 0, y: 1.0, z: 1.41 };
+      ball.vel = { x: 0, y: 0.1, z: 4.0 };
+      ball.spin = { ...incomingSpin };
+      ball.active = true;
+      const paddle: PaddleState = {
+        pos: { x: 0, y: 1.0, z: 1.42 },
+        prevPos: { x: 0, y: 1.0, z: 1.45 },
+        vel: { ...paddleVel },
+        normal: { x: 0, y: 0.08, z: -1 },
+        prevNormal: { x: 0, y: 0.08, z: -1 },
+        radius: PADDLE_RADIUS,
+        owner: 'player',
+        isForehand: true,
+      };
+      stepCollisions({
+        ball,
+        prevBallPos: { x: 0, y: 1.0, z: 1.38 },
+        paddles: [paddle],
+        paddleCooldowns: { player: 0, ai: 0 },
+        netCooldown: 0,
+        assistLevel: 'standard',
+        realisticSpin: true,
+        subDt: FIXED_DT,
+      });
+      return ball;
+    };
+
+    // Incoming backspin toward +Z has negative spin.x -> flat block drops lower than upward lift
+    const flatOnBackspin = runHit({ x: -110, y: 0, z: 0 }, { x: 0, y: 0, z: -4.2 });
+    const liftOnBackspin = runHit({ x: -110, y: 0, z: 0 }, { x: 0, y: 4.5, z: -4.2 });
+    expect(liftOnBackspin.vel.y).toBeGreaterThan(flatOnBackspin.vel.y);
+
+    // Incoming right sidespin vs left sidespin deflects laterally in opposite directions
+    const leftSide = runHit({ x: 0, y: -110, z: 0 }, { x: 0, y: 0.8, z: -4.2 });
+    const rightSide = runHit({ x: 0, y: 110, z: 0 }, { x: 0, y: 0.8, z: -4.2 });
+    expect(rightSide.vel.x).toBeGreaterThan(leftSide.vel.x);
   });
 });

@@ -37,6 +37,7 @@ export class SettingsModal {
   private optVolume: HTMLInputElement;
   private lblVolume: HTMLElement;
   private optFever: HTMLInputElement;
+  private optRealisticSpin: HTMLInputElement;
   private optLandingHint: HTMLInputElement;
   private optStrikeReticle: HTMLInputElement;
   private optMiniRadar: HTMLInputElement;
@@ -58,6 +59,7 @@ export class SettingsModal {
     this.optVolume = document.getElementById('opt-volume') as HTMLInputElement;
     this.lblVolume = document.getElementById('lbl-volume')!;
     this.optFever = document.getElementById('opt-fever') as HTMLInputElement;
+    this.optRealisticSpin = document.getElementById('opt-realistic-spin') as HTMLInputElement;
     this.optLandingHint = document.getElementById('opt-landing-hint') as HTMLInputElement;
     this.optStrikeReticle = document.getElementById('opt-strike-reticle') as HTMLInputElement;
     this.optMiniRadar = document.getElementById('opt-mini-radar') as HTMLInputElement;
@@ -97,6 +99,9 @@ export class SettingsModal {
     });
     this.optFever.addEventListener('change', () => {
       callbacks.onChange({ feverEnabled: this.optFever.checked });
+    });
+    this.optRealisticSpin.addEventListener('change', () => {
+      callbacks.onChange({ realisticSpin: this.optRealisticSpin.checked });
     });
     this.optLandingHint.addEventListener('change', () => {
       callbacks.onChange({ showLandingHint: this.optLandingHint.checked });
@@ -144,6 +149,7 @@ export class SettingsModal {
     this.optVolume.value = String(settings.masterVolume);
     this.lblVolume.textContent = `${Math.round(settings.masterVolume * 100)}%`;
     this.optFever.checked = settings.feverEnabled;
+    this.optRealisticSpin.checked = settings.realisticSpin;
     this.optLandingHint.checked = settings.showLandingHint;
     this.optStrikeReticle.checked = settings.showStrikeReticle;
     this.optMiniRadar.checked = settings.showMiniRadar;

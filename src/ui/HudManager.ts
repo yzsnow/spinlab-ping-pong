@@ -336,7 +336,8 @@ export class HudManager {
     this.teleSpeed.textContent = String(snap.telemetry.speedKmh);
     this.teleSpin.textContent = String(snap.telemetry.spinRevPerSec);
     this.teleSpinPill.className = `spin-pill ${snap.telemetry.spinType}`;
-    this.teleSpinPill.textContent = SPIN_LABELS[snap.telemetry.spinType] ?? '● 平击';
+    this.teleSpinPill.textContent =
+      snap.telemetry.incomingSpinHint ?? SPIN_LABELS[snap.telemetry.spinType] ?? '● 平击';
 
     this.feverPct.textContent = snap.feverReady ? 'MAX!' : `${snap.feverEnergy}%`;
     this.feverLabel.textContent = snap.feverReady ? '🔥 必杀就绪' : '🔥 爆冲能量';

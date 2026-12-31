@@ -18,6 +18,11 @@ export const DRAG_COEFF = 0.42;
 export const MAGNUS_COEFF = 0.14;
 export const SPIN_DECAY = 0.55; // 1/s smooth spin damping in air
 
+// Optional realistic spin physics constants (enabled via settings.realisticSpin)
+export const REALISTIC_MAGNUS_COEFF = 0.24;
+export const REALISTIC_TABLE_FRICTION = 0.24;
+export const REALISTIC_SPIN_DECAY = 0.36;
+
 // Table dimensions (length 2.74m, width 1.525m, height 0.76m)
 export const TABLE_HALF_WIDTH = 0.7625;
 export const TABLE_HALF_LENGTH = 1.37;
