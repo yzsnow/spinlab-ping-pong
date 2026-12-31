@@ -24,6 +24,8 @@ function createDefaultProfile(): PlayerProfileData {
     unlockedTourStage: 1,
     completedTourStages: [],
     unlockedAchievements: [],
+    completedTutorials: [],
+    tutorialPromptSeen: false,
     stats: {
       matchesPlayed: 0,
       matchesWon: 0,
@@ -68,6 +70,7 @@ export class PlayerProfileManager {
       unlockedThemes: [...this.data.unlockedThemes],
       completedTourStages: [...this.data.completedTourStages],
       unlockedAchievements: [...this.data.unlockedAchievements],
+      completedTutorials: [...this.data.completedTutorials],
       stats: { ...this.data.stats },
     };
   }
@@ -264,6 +267,27 @@ export class PlayerProfileManager {
     return { coinsEarned, xpEarned, newAchievements: newly };
   }
 
+  recordTutorialComplete(
+    lessonIdx: number,
+    rewardCoins = 40,
+  ): { coinsEarned: number; firstClear: boolean } {
+    if (this.data.completedTutorials.includes(lessonIdx)) {
+      return { coinsEarned: 0, firstClear: false };
+    }
+    this.data.completedTutorials.push(lessonIdx);
+    this.data.coins += rewardCoins;
+    this.data.tutorialPromptSeen = true;
+    this.save();
+    return { coinsEarned: rewardCoins, firstClear: true };
+  }
+
+  markTutorialPromptSeen(): void {
+    if (!this.data.tutorialPromptSeen) {
+      this.data.tutorialPromptSeen = true;
+      this.save();
+    }
+  }
+
   private checkCollectorAchievement(targetList: AchievementDef[] = []): AchievementDef[] {
     const totalItems = this.data.unlockedPaddles.length + this.data.unlockedThemes.length;
     if (totalItems >= 4) {
@@ -303,6 +327,10 @@ export class PlayerProfileManager {
         unlockedAchievements: Array.isArray(parsed.unlockedAchievements)
           ? parsed.unlockedAchievements
           : [],
+        completedTutorials: Array.isArray(parsed.completedTutorials)
+          ? parsed.completedTutorials
+          : [],
+        tutorialPromptSeen: Boolean(parsed.tutorialPromptSeen),
         stats: {
           ...fallback.stats,
           ...(parsed.stats ?? {}),

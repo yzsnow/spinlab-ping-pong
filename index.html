@@ -41,53 +41,151 @@
             </div>
           </header>
 
-          <main class="lobby-modes-grid">
-            <article class="mode-card featured-card" id="card-play-tour">
-              <div class="card-head">
-                <span class="mode-icon">🏆</span>
-                <span class="mode-badge gold-badge" id="lobby-tour-progress">第 1/5 站</span>
-              </div>
-              <h2>世界巡回赛</h2>
-              <p id="lobby-tour-desc">挑战 5 位特色球风大师，解锁荣耀黑金赛场与大满贯金拍！</p>
-              <div class="card-actions">
-                <button type="button" id="btn-start-tour" class="cta-btn gold-cta">立即挑战 ▶</button>
-                <button type="button" id="btn-choose-stage" class="ghost-btn">选关</button>
+          <div id="lobby-welcome-toast" class="lobby-welcome-toast glass-card hidden">
+            <span>🎓 首次游玩？5 节互动教学快速上手并赢取 <strong>200 🪙</strong>！</span>
+            <div style="display:flex;gap:8px;">
+              <button type="button" id="btn-welcome-tutorial" class="chip-btn primary-chip">去教学 ▶</button>
+              <button type="button" id="btn-welcome-dismiss" class="chip-btn">稍后再说</button>
+            </div>
+          </div>
+
+          <main class="lobby-mode-deck" id="lobby-mode-deck" aria-label="游戏玩法选择">
+            <article class="slant-card active-card" data-card-idx="0" data-mode-key="tour" style="--card-accent:#fbbf24;">
+              <div class="slant-card-art" style="background-image:url('./art/mode-tour.jpg');"></div>
+              <div class="slant-card-scrim"></div>
+              <div class="slant-card-accent-bar"></div>
+              <div class="slant-card-inner">
+                <div class="slant-card-collapsed">
+                  <span class="mode-icon">🏆</span>
+                  <span class="slant-vertical-title">巡回赛</span>
+                </div>
+                <div class="slant-card-expanded">
+                  <div class="card-head">
+                    <span class="mode-icon">🏆</span>
+                    <span class="mode-badge gold-badge" id="lobby-tour-progress">第 1/5 站</span>
+                  </div>
+                  <h2>世界巡回赛</h2>
+                  <p id="lobby-tour-desc">挑战 5 位特色球风大师，解锁荣耀黑金赛场与大满贯金拍！</p>
+                  <div class="card-actions">
+                    <button type="button" id="btn-start-tour" class="cta-btn gold-cta">立即挑战 ▶</button>
+                    <button type="button" id="btn-choose-stage" class="ghost-btn">选关</button>
+                  </div>
+                </div>
               </div>
             </article>
 
-            <article class="mode-card" id="card-play-match">
-              <div class="card-head">
-                <span class="mode-icon">⚡</span>
-                <span class="mode-badge">经典对决</span>
-              </div>
-              <h2>11 分快战</h2>
-              <p>四档 AI 随时开打，左键抛球再挥拍发球，轻松拉出畅快多拍与烈焰爆冲！</p>
-              <div class="card-actions">
-                <button type="button" id="btn-start-match" class="cta-btn cyan-cta">开始对战 ▶</button>
+            <article class="slant-card" data-card-idx="1" data-mode-key="match" style="--card-accent:#38bdf8;">
+              <div class="slant-card-art" style="background-image:url('./art/mode-match.jpg');"></div>
+              <div class="slant-card-scrim"></div>
+              <div class="slant-card-accent-bar"></div>
+              <div class="slant-card-inner">
+                <div class="slant-card-collapsed">
+                  <span class="mode-icon">⚡</span>
+                  <span class="slant-vertical-title">快战</span>
+                </div>
+                <div class="slant-card-expanded">
+                  <div class="card-head">
+                    <span class="mode-icon">⚡</span>
+                    <span class="mode-badge">经典对决</span>
+                  </div>
+                  <h2>11 分快战</h2>
+                  <p>四档 AI 随时开打，规范抛球先跳本方台，支援花式上/下/侧旋发球！</p>
+                  <div class="card-actions">
+                    <button type="button" id="btn-start-match" class="cta-btn cyan-cta">开始对战 ▶</button>
+                  </div>
+                </div>
               </div>
             </article>
 
-            <article class="mode-card" id="card-play-arcade">
-              <div class="card-head">
-                <span class="mode-icon">🎯</span>
-                <span class="mode-badge" id="lobby-arcade-best">最高 0</span>
-              </div>
-              <h2>街机靶心挑战</h2>
-              <p>60 秒限时轰碎移动靶、金色红心与旋转暴击门，冲击 x5 FEVER 连击！</p>
-              <div class="card-actions">
-                <button type="button" id="btn-start-arcade" class="cta-btn orange-cta">限时开打 ▶</button>
+            <article class="slant-card" data-card-idx="2" data-mode-key="versus" style="--card-accent:#fb923c;">
+              <div class="slant-card-art" style="background-image:url('./art/mode-versus.jpg');"></div>
+              <div class="slant-card-scrim"></div>
+              <div class="slant-card-accent-bar"></div>
+              <div class="slant-card-inner">
+                <div class="slant-card-collapsed">
+                  <span class="mode-icon">⚔️</span>
+                  <span class="slant-vertical-title">双人</span>
+                </div>
+                <div class="slant-card-expanded">
+                  <div class="card-head">
+                    <span class="mode-icon">⚔️</span>
+                    <span class="mode-badge">左右分屏</span>
+                  </div>
+                  <h2>本地双人</h2>
+                  <p>一人鼠标、一人体感，左右分屏面对面巅峰对决，可互换左右与 5/11 分制！</p>
+                  <div class="card-actions">
+                    <button type="button" id="btn-start-versus" class="cta-btn orange-cta">开战设置 ▶</button>
+                  </div>
+                </div>
               </div>
             </article>
 
-            <article class="mode-card" id="card-play-practice">
-              <div class="card-head">
-                <span class="mode-icon">🤖</span>
-                <span class="mode-badge">旋转实验室</span>
+            <article class="slant-card" data-card-idx="3" data-mode-key="arcade" style="--card-accent:#f59e0b;">
+              <div class="slant-card-art" style="background-image:url('./art/mode-arcade.jpg');"></div>
+              <div class="slant-card-scrim"></div>
+              <div class="slant-card-accent-bar"></div>
+              <div class="slant-card-inner">
+                <div class="slant-card-collapsed">
+                  <span class="mode-icon">🎯</span>
+                  <span class="slant-vertical-title">靶心</span>
+                </div>
+                <div class="slant-card-expanded">
+                  <div class="card-head">
+                    <span class="mode-icon">🎯</span>
+                    <span class="mode-badge" id="lobby-arcade-best">最高 0</span>
+                  </div>
+                  <h2>街机靶心</h2>
+                  <p>60 秒限时轰碎移动靶、金色红心与旋转暴击门，冲击 x5 FEVER 连击！</p>
+                  <div class="card-actions">
+                    <button type="button" id="btn-start-arcade" class="cta-btn orange-cta">限时开打 ▶</button>
+                  </div>
+                </div>
               </div>
-              <h2>发球机训练</h2>
-              <p>自由设定上旋/下旋/侧旋、球速与落点分布，附带实时转速与落点雷达。</p>
-              <div class="card-actions">
-                <button type="button" id="btn-start-practice" class="cta-btn">进入训练 ▶</button>
+            </article>
+
+            <article class="slant-card" data-card-idx="4" data-mode-key="practice" style="--card-accent:#c084fc;">
+              <div class="slant-card-art" style="background-image:url('./art/mode-practice.jpg');"></div>
+              <div class="slant-card-scrim"></div>
+              <div class="slant-card-accent-bar"></div>
+              <div class="slant-card-inner">
+                <div class="slant-card-collapsed">
+                  <span class="mode-icon">🤖</span>
+                  <span class="slant-vertical-title">训练</span>
+                </div>
+                <div class="slant-card-expanded">
+                  <div class="card-head">
+                    <span class="mode-icon">🤖</span>
+                    <span class="mode-badge">旋转实验室</span>
+                  </div>
+                  <h2>发球机训练</h2>
+                  <p>自由设定上旋/下旋/侧旋、球速与落点分布，附带实时转速与落点雷达。</p>
+                  <div class="card-actions">
+                    <button type="button" id="btn-start-practice" class="cta-btn">进入训练 ▶</button>
+                  </div>
+                </div>
+              </div>
+            </article>
+
+            <article class="slant-card" data-card-idx="5" data-mode-key="tutorial" style="--card-accent:#34d399;">
+              <div class="slant-card-art" style="background-image:url('./art/mode-tutorial.jpg');"></div>
+              <div class="slant-card-scrim"></div>
+              <div class="slant-card-accent-bar"></div>
+              <div class="slant-card-inner">
+                <div class="slant-card-collapsed">
+                  <span class="mode-icon">🎓</span>
+                  <span class="slant-vertical-title">教学</span>
+                </div>
+                <div class="slant-card-expanded">
+                  <div class="card-head">
+                    <span class="mode-icon">🎓</span>
+                    <span class="mode-badge" id="lobby-tutorial-progress">0/5 课</span>
+                  </div>
+                  <h2>互动教学</h2>
+                  <p>5 节短课掌握抛球发球、花式旋转、真实吃旋转应对与体感校准，共奖 200 🪙！</p>
+                  <div class="card-actions">
+                    <button type="button" id="btn-start-tutorial" class="cta-btn cyan-cta">开始学习 ▶</button>
+                  </div>
+                </div>
               </div>
             </article>
           </main>
@@ -134,8 +232,10 @@
           <nav class="mode-tabs" aria-label="游戏模式切换">
             <button type="button" class="mode-btn" data-mode="tour">巡回赛</button>
             <button type="button" class="mode-btn active" data-mode="match">11分</button>
+            <button type="button" class="mode-btn" data-mode="versus">双人</button>
             <button type="button" class="mode-btn" data-mode="arcade">靶心</button>
             <button type="button" class="mode-btn" data-mode="practice">发球机</button>
+            <button type="button" class="mode-btn" data-mode="tutorial">教学</button>
           </nav>
           <div class="divider" aria-hidden="true"></div>
           <button type="button" id="btn-toggle-control" class="chip-btn" title="切换操控方式（鼠标 / 指尖体感）">
@@ -219,6 +319,39 @@
             ↻
           </button>
         </div>
+
+        <!-- Split-screen overlays for Local 2P Versus mode -->
+        <div id="split-divider" class="split-divider hidden" aria-hidden="true"></div>
+        <div id="split-badge-left" class="split-player-badge left hidden">P1 · 鼠标</div>
+        <div id="split-badge-right" class="split-player-badge right hidden">P2 · 体感</div>
+        <div id="versus-fever-p1" class="versus-fever-bar left glass-card hidden">
+          <div class="fever-head"><span>P1 爆冲</span><span id="v-p1-pct">0%</span></div>
+          <div class="fever-track"><div id="v-p1-fill" class="fever-fill"></div></div>
+        </div>
+        <div id="versus-fever-p2" class="versus-fever-bar right glass-card hidden">
+          <div class="fever-head"><span>P2 爆冲</span><span id="v-p2-pct">0%</span></div>
+          <div class="fever-track"><div id="v-p2-fill" class="fever-fill"></div></div>
+        </div>
+
+        <!-- Tutorial Lesson Objective Banner -->
+        <aside id="tutorial-banner" class="tutorial-banner glass-card hidden" aria-live="polite">
+          <div class="tutorial-top-row">
+            <strong id="tut-title">第 1 课 · 移动与击球</strong>
+            <div class="tutorial-lesson-pills" id="tut-lesson-pills"></div>
+          </div>
+          <div id="tut-hint" class="tutorial-hint">移动鼠标控制球拍，轻松击回 5 球</div>
+          <div class="tutorial-actions">
+            <div class="tutorial-prog-track"><div id="tut-prog-fill" class="tutorial-prog-fill"></div></div>
+            <span id="tut-prog-text" style="font-size:12px;font-weight:800;">0/5</span>
+            <button type="button" id="btn-tut-skip-cam" class="chip-btn hidden">无摄像头体验完成</button>
+            <button type="button" id="btn-tut-next" class="chip-btn primary-chip hidden">下一课 ▶</button>
+          </div>
+        </aside>
+
+        <!-- Slow-Mo Highlight Replay Banner -->
+        <button type="button" id="replay-banner" class="replay-banner hidden">
+          🎬 精彩慢放 0.4× · 点击 / 空格 跳过
+        </button>
 
         <!-- Serve prompt -->
         <div id="serve-prompt-wrap" class="serve-prompt-wrap hidden">
@@ -455,6 +588,36 @@
               <input type="checkbox" id="opt-muted" />
               <span>静音全部音效</span>
             </label>
+
+            <label class="toggle-item">
+              <input type="checkbox" id="opt-replay" checked />
+              <span>精彩得分 0.4× 慢动作回放</span>
+            </label>
+
+            <label class="toggle-item">
+              <input type="checkbox" id="opt-fullscreen" checked />
+              <span>全屏显示（快捷键 F11 切换）</span>
+            </label>
+
+            <div class="setting-item">
+              <label for="opt-graphics-quality">画质档位</label>
+              <select id="opt-graphics-quality" class="panel-select">
+                <option value="auto">自动（高起步，低帧率自动降档）</option>
+                <option value="high">高画质（2K 阴影 + 完整观众席）</option>
+                <option value="medium">中画质（均衡阴影与流畅度）</option>
+                <option value="low">低画质（关闭阴影与观众席，最流畅）</option>
+              </select>
+            </div>
+
+            <div class="setting-item">
+              <label for="opt-fps-limit">帧率上限</label>
+              <select id="opt-fps-limit" class="panel-select">
+                <option value="0">不限帧率</option>
+                <option value="120">120 FPS</option>
+                <option value="60">60 FPS</option>
+                <option value="30">30 FPS</option>
+              </select>
+            </div>
           </div>
 
           <div class="update-card">
@@ -561,36 +724,41 @@
               </ul>
             </div>
           </div>
-          <div class="update-card">
-            <div class="update-card-top">
-              <div>
-                <div class="update-card-title">
-                  🔄 在线更新（GitHub Releases）
-                  <span class="app-version-text version-pill">v1.0.0</span>
-                </div>
-                <div id="update-status-text" class="update-status-text">已绑定仓库：yzsnow/spinlab-ping-pong</div>
-              </div>
-              <div class="update-card-actions">
-                <button type="button" id="btn-settings-update" class="chip-btn primary-chip">🔄 检查更新</button>
-                <a
-                  href="https://github.com/yzsnow/spinlab-ping-pong/releases"
-                  target="_blank"
-                  rel="noopener"
-                  data-external-github
-                  class="chip-btn link-chip"
-                >
-                  GitHub 发布页 ↗
-                </a>
-              </div>
-            </div>
-            <div id="update-progress-wrap" class="update-progress-track hidden">
-              <div id="update-progress-fill" class="update-progress-fill"></div>
-            </div>
-          </div>
-
           <div class="settings-footer">
             <a href="./privacy-policy.html" target="_blank" rel="noopener" class="privacy-link">查看隐私政策</a>
             <button type="submit" value="ok" class="chip-btn primary-chip">开始打球！</button>
+          </div>
+        </form>
+      </dialog>
+
+      <!-- 5b. Local 2P Split-Screen Setup Dialog -->
+      <dialog id="versus-dialog" closedby="any" aria-labelledby="versus-title">
+        <form method="dialog" class="modal-shell narrow-modal">
+          <div class="settings-header">
+            <h1 id="versus-title">⚔️ 本地双人 · 左右分屏</h1>
+            <button type="submit" value="close" class="icon-close-btn" aria-label="关闭双人设置" autofocus>✕</button>
+          </div>
+          <div class="settings-grid" style="grid-template-columns:1fr;">
+            <div class="setting-item">
+              <label for="opt-versus-points">赛制局分</label>
+              <select id="opt-versus-points" class="panel-select">
+                <option value="5">5 分速战（轻松体验）</option>
+                <option value="11" selected>11 分标准赛</option>
+              </select>
+            </div>
+            <div class="setting-item">
+              <label for="opt-versus-layout">左右分屏分配</label>
+              <select id="opt-versus-layout" class="panel-select">
+                <option value="mouse" selected>左屏 P1 鼠标  |  右屏 P2 体感</option>
+                <option value="camera">左屏 P2 体感  |  右屏 P1 鼠标</option>
+              </select>
+            </div>
+            <p class="modal-note">
+              进入对局后鼠标将自动锁定只控制 P1；按 <strong>Esc</strong> 或 <strong>P</strong> 暂停/释放鼠标。体感一方自动开启高度微调吸附，双人模式不计入 XP 与金币。
+            </p>
+          </div>
+          <div class="pause-actions">
+            <button type="button" id="btn-versus-start" class="cta-btn orange-cta">⚔️ 立即开战!</button>
           </div>
         </form>
       </dialog>

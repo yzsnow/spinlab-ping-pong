@@ -139,7 +139,9 @@ function applyPlayerAssist(
   isFeverSmash = false,
   realisticSpin = false,
   incomingSpin?: Vec3,
+  isFarSideP2 = false,
 ): void {
+  const dirToOpponent = isFarSideP2 ? 1 : -1; // near P1 shoots to -Z; far P2 shoots to +Z
   const blend = isFeverSmash
     ? 1.0
     : realisticSpin
@@ -152,8 +154,8 @@ function applyPlayerAssist(
   if (blend <= 0) return;
 
   // Compute player-generated spin from paddle brush
-  const brushSpinX = Math.max(-110, Math.min(100, -paddleVel.y * 14));
-  const brushSpinY = Math.max(-120, Math.min(120, paddleVel.x * 16));
+  const brushSpinX = Math.max(-110, Math.min(100, paddleVel.y * 14 * dirToOpponent));
+  const brushSpinY = Math.max(-120, Math.min(120, -paddleVel.x * 16 * dirToOpponent));
   if (realisticSpin && incomingSpin) {
     // Carry through 25% of incoming spin reversal/continuity
     ball.spin.x = Math.max(-135, Math.min(135, brushSpinX + incomingSpin.x * 0.25));
@@ -166,13 +168,17 @@ function applyPlayerAssist(
     ball.spin.z = 0;
   }
 
-  const swingPower = Math.hypot(paddleVel.x, paddleVel.y, Math.min(0, paddleVel.z));
+  const swingPower = Math.hypot(
+    paddleVel.x,
+    paddleVel.y,
+    dirToOpponent < 0 ? Math.min(0, paddleVel.z) : Math.max(0, paddleVel.z),
+  );
   const aimOffset = paddleVel.x * 0.16;
   const naturalX = ball.pos.x * 0.45 + aimOffset;
   const clampedTargetX = Math.max(-TABLE_HALF_WIDTH * 0.84, Math.min(TABLE_HALF_WIDTH * 0.84, naturalX));
 
   // Arcade target magnetism: gently guide shots aimed near a glowing target right through its center!
-  if (targets && targets.length > 0) {
+  if (!isFarSideP2 && targets && targets.length > 0) {
     let bestTarget: ArcadeTarget | null = null;
     let bestDist = isFeverSmash ? 0.58 : 0.42;
     for (const t of targets) {
@@ -209,8 +215,8 @@ function applyPlayerAssist(
       Math.abs(clampedTargetX) > 0.14
         ? Math.sign(clampedTargetX) * TABLE_HALF_WIDTH * 0.74
         : (paddleVel.x >= 0 ? 1 : -1) * TABLE_HALF_WIDTH * 0.68;
-    const feverZ = -1.06;
-    ball.spin.x = -125;
+    const feverZ = 1.06 * dirToOpponent;
+    ball.spin.x = 125 * dirToOpponent;
     const horizDist = Math.hypot(cornerX - ball.pos.x, feverZ - ball.pos.z);
     const flightTime = Math.max(0.32, Math.min(0.45, horizDist / 8.2));
     ball.vel = solveShotVelocity(
@@ -230,51 +236,43 @@ function applyPlayerAssist(
   const isWildMaxPower = powerRatio > 0.88 && assistLevel !== 'casual';
   const targetSpeed = 4.4 + powerRatio * 3.5;
 
-  let targetZ = Math.max(
-    -TABLE_HALF_LENGTH + 0.20,
-    Math.min(-0.52, -0.70 - powerRatio * 0.44),
-  );
+  let targetDepth = Math.max(0.52, Math.min(TABLE_HALF_LENGTH - 0.20, 0.70 + powerRatio * 0.44));
   let netClearance = 0.105;
   let finalTargetX = clampedTargetX;
 
   if (isWildMaxPower) {
-    // Small exciting chance (~12%) of thrilling net-cord clip, edge ball, or slightly long miss on full-force swings
     const riskRoll = Math.random();
     if (riskRoll < 0.07) {
-      targetZ = -TABLE_HALF_LENGTH - 0.12; // Slightly long out-of-bounds
+      targetDepth = TABLE_HALF_LENGTH + 0.12;
     } else if (riskRoll < 0.13) {
-      netClearance = 0.024; // Razor-close net cord skim!
+      netClearance = 0.024;
     } else if (riskRoll < 0.18) {
-      finalTargetX = Math.sign(clampedTargetX || 1) * (TABLE_HALF_WIDTH - 0.012); // Exciting sideline edge!
+      finalTargetX = Math.sign(clampedTargetX || 1) * (TABLE_HALF_WIDTH - 0.012);
     }
   }
+  let targetZ = targetDepth * dirToOpponent;
 
   let spinVyOffset = 0;
   let solveSpin = ball.spin;
   if (realisticSpin && incomingSpin) {
-    // Eat incoming spin (吃旋转): ball approaching player (+Z) has:
-    //   topspin -> incomingSpin.x > 0  (pops UP/LONG unless player presses down/forward)
-    //   backspin -> incomingSpin.x < 0 (dives DOWN/SHORT unless player brushes UP)
-    //   sidespin -> incomingSpin.y != 0 (deflects laterally unless player sweeps oppositely)
     const spinPenaltyScale = assistLevel === 'casual' ? 0.5 : 1.0;
-
-    if (incomingSpin.x < -15) {
-      const backAmt = Math.min(1, Math.abs(incomingSpin.x) / 95);
+    const incomingTop = incomingSpin.x * -dirToOpponent; // >0 = topspin coming at hitter
+    if (incomingTop < -15) {
+      const backAmt = Math.min(1, Math.abs(incomingTop) / 95);
       const liftCounter = Math.max(0, Math.min(1, (paddleVel.y - 0.6) / 3.8));
       const netEat = backAmt * (1 - liftCounter) * spinPenaltyScale;
       spinVyOffset -= netEat * 0.65;
-      targetZ += netEat * 0.34;
-    } else if (incomingSpin.x > 15) {
-      const topAmt = Math.min(1, incomingSpin.x / 95);
+      targetZ -= netEat * 0.34 * dirToOpponent;
+    } else if (incomingTop > 15) {
+      const topAmt = Math.min(1, incomingTop / 95);
       const pressCounter = Math.max(0, Math.min(1, (1.0 - paddleVel.y) / 3.2));
       const netEat = topAmt * (1 - pressCounter) * spinPenaltyScale;
       spinVyOffset += netEat * 0.55;
-      targetZ -= netEat * 0.32;
+      targetZ += netEat * 0.32 * dirToOpponent;
     }
 
     if (Math.abs(incomingSpin.y) > 15) {
       const sideAmt = Math.max(-1.2, Math.min(1.2, incomingSpin.y / 90));
-      // Countering side sweep opposite to spin deflection reduces error
       const counter = Math.max(-1, Math.min(1, paddleVel.x / 3.6));
       const residual = sideAmt + counter * 0.65;
       finalTargetX = Math.max(
@@ -283,7 +281,6 @@ function applyPlayerAssist(
       );
     }
 
-    // Leave 75% of the outgoing Magnus curve UNCOMPENSATED so sidespin/topspin genuinely bend in flight!
     solveSpin = {
       x: ball.spin.x * 0.25,
       y: ball.spin.y * 0.25,
@@ -318,7 +315,10 @@ export interface CollisionStepContext {
   assistLevel: AssistLevel;
   targets?: ArcadeTarget[];
   feverReady?: boolean;
+  isP2Human?: boolean;
+  p2FeverReady?: boolean;
   ignorePlayerPaddle?: boolean;
+  ignoreAIPaddle?: boolean;
   realisticSpin?: boolean;
   subDt: number;
 }
@@ -343,9 +343,11 @@ export function stepCollisions(ctx: CollisionStepContext): CollisionStepResult {
   // 1. Moving Oriented Paddle Disks (Swept-CCD)
   for (const paddle of paddles) {
     if (paddle.owner === 'player' && ctx.ignorePlayerPaddle) continue;
+    if (paddle.owner === 'ai' && ctx.ignoreAIPaddle) continue;
     if (paddleCooldowns[paddle.owner] > 0) continue;
 
-    const depthMargin = paddle.owner === 'player' ? getPlayerDepthMargin(assistLevel) : 0.008;
+    const isHumanPaddle = paddle.owner === 'player' || Boolean(ctx.isP2Human);
+    const depthMargin = isHumanPaddle ? getPlayerDepthMargin(assistLevel) : 0.008;
     const hitDist = BALL_RADIUS + depthMargin;
 
     const n0 = vec3Normalize(paddle.prevNormal, { x: 0, y: 0, z: paddle.owner === 'player' ? -1 : 1 });
@@ -381,7 +383,7 @@ export function stepCollisions(ctx: CollisionStepContext): CollisionStepResult {
     const effectiveRadius =
       paddle.radius +
       BALL_RADIUS *
-        (paddle.owner === 'player'
+        (isHumanPaddle
           ? assistLevel === 'casual'
             ? 3.1
             : 2.4
@@ -449,9 +451,11 @@ export function stepCollisions(ctx: CollisionStepContext): CollisionStepResult {
       ball.pos.z += faceNormal.z * push;
     }
 
-    // Fun-first arcade steering for player + Fever Smash overdrive + optional realistic spin reception
-    const triggerFever = Boolean(ctx.feverReady && paddle.owner === 'player');
-    if (paddle.owner === 'player') {
+    // Fun-first arcade steering for human paddles (P1 and P2 in versus mode)
+    const triggerFever =
+      (paddle.owner === 'player' && Boolean(ctx.feverReady)) ||
+      (paddle.owner === 'ai' && Boolean(ctx.isP2Human && ctx.p2FeverReady));
+    if (paddle.owner === 'player' || ctx.isP2Human) {
       applyPlayerAssist(
         ball,
         effPadVel,
@@ -460,6 +464,7 @@ export function stepCollisions(ctx: CollisionStepContext): CollisionStepResult {
         triggerFever,
         Boolean(ctx.realisticSpin),
         incomingSpin,
+        paddle.owner === 'ai',
       );
     }
 
@@ -467,7 +472,7 @@ export function stepCollisions(ctx: CollisionStepContext): CollisionStepResult {
     ball.lastHitBy = paddle.owner;
     ball.hitNet = false;
     ball.isFeverShot = triggerFever;
-    if (paddle.owner === 'ai') {
+    if (!triggerFever) {
       ball.isPerfectServe = false;
     }
 

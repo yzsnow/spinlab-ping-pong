@@ -40,10 +40,15 @@ export class MatchMode {
   private tossHeightPeak = 0;
   private isHighToss = false;
   private simplifiedServe = false;
+  private humanP2 = false;
   private callbacks: MatchCallbacks;
 
   constructor(callbacks: MatchCallbacks = {}) {
     this.callbacks = callbacks;
+  }
+
+  setHumanP2(enabled: boolean): void {
+    this.humanP2 = enabled;
   }
 
   setSimplifiedServe(enabled: boolean): void {
@@ -82,7 +87,11 @@ export class MatchMode {
   }
 
   isTossStrikeWindowOpen(): boolean {
-    return this.phase === 'SERVE_TOSS' && this.server === 'player' && this.phaseTimer >= TOSS_STRIKE_DELAY_SEC;
+    return (
+      this.phase === 'SERVE_TOSS' &&
+      (this.server === 'player' || this.humanP2) &&
+      this.phaseTimer >= TOSS_STRIKE_DELAY_SEC
+    );
   }
 
   /**
@@ -90,7 +99,7 @@ export class MatchMode {
    * Hitting the ball while the halo glows bright emerald launches a blazing PERFECT SERVE!
    */
   isPerfectTossWindow(): boolean {
-    if (this.phase !== 'SERVE_TOSS' || this.server !== 'player') return false;
+    if (this.phase !== 'SERVE_TOSS' || (this.server !== 'player' && !this.humanP2)) return false;
     if (this.isHighToss) {
       return this.phaseTimer >= 0.30 && this.phaseTimer <= 0.64;
     }
@@ -109,7 +118,9 @@ export class MatchMode {
       } else {
         servePrompt = '单击左键 / 空格 抛球（长按高抛）';
       }
-    } else if (this.phase === 'SERVE_TOSS' && this.server === 'player') {
+    } else if (this.phase === 'SERVE_READY' && this.humanP2 && this.server === 'ai') {
+      servePrompt = 'P2 发球：食指向上一挑 / 空格 抛球';
+    } else if (this.phase === 'SERVE_TOSS' && (this.server === 'player' || this.humanP2)) {
       servePrompt = this.isPerfectTossWindow()
         ? '⚡ 完美时机！按住 W/S/A/D/Q/E 选旋转并挥拍/点击！'
         : '球已抛起！W上旋 S下旋 A/D侧旋 Q/E侧上/下 · 移动或点击发球';
@@ -136,9 +147,9 @@ export class MatchMode {
   /**
    * Parks the ready serve ball in front of the player waiting for the toss action.
    */
-  parkBallForPlayerServe(ball: BallState, paddleX = 0): void {
+  parkBallForPlayerServe(ball: BallState, paddleX = 0, server: 'player' | 'ai' = 'player'): void {
     const clampedX = Math.max(-0.42, Math.min(0.42, paddleX));
-    ball.pos = { x: clampedX, y: 0.90, z: 1.40 };
+    ball.pos = { x: clampedX, y: 0.90, z: server === 'ai' ? -1.40 : 1.40 };
     ball.vel = { x: 0, y: 0, z: 0 };
     ball.spin = { x: 0, y: 0, z: 0 };
     ball.active = false;
@@ -152,8 +163,8 @@ export class MatchMode {
   }
 
   /**
-   * Step 1 of player serve: tosses the ball cleanly upward into the air!
-   * Hold Space >= 0.24s for a high-toss serve with boosted spin!
+   * Step 1 of human serve: tosses the ball cleanly upward into the air!
+   * Works for both near-side P1 (+Z) and far-side P2 (-Z in versus mode).
    */
   triggerPlayerToss(
     ball: BallState,
@@ -162,10 +173,13 @@ export class MatchMode {
     centerFallback = false,
     highToss = false,
   ): boolean {
-    if (this.phase !== 'SERVE_READY' || this.server !== 'player') return false;
+    if (this.phase !== 'SERVE_READY' || (this.server !== 'player' && !this.humanP2)) return false;
+    const isFar = this.server === 'ai';
     const rawX = centerFallback ? 0 : paddleX;
     const serveX = Math.max(-TABLE_HALF_WIDTH * 0.65, Math.min(TABLE_HALF_WIDTH * 0.65, rawX));
-    const serveZ = Math.max(1.34, Math.min(1.48, paddleZ - 0.02));
+    const serveZ = isFar
+      ? Math.min(-1.34, Math.max(-1.48, paddleZ + 0.02))
+      : Math.max(1.34, Math.min(1.48, paddleZ - 0.02));
     ball.pos = { x: serveX, y: 0.92, z: serveZ };
     ball.vel = { x: 0, y: highToss ? 3.65 : 2.75, z: 0 };
     ball.spin = { x: 0, y: 0, z: 0 };
@@ -416,28 +430,33 @@ export class MatchMode {
       this.isHighToss,
     );
 
+    const isFar = this.server === 'ai';
+    const dirToOpp = isFar ? 1 : -1;
     const power = Math.max(0, Math.min(1, (Math.hypot(vxPad, vyPad, vzPad) - 1.5) / 6.5));
     let targetX = Math.max(
       -TABLE_HALF_WIDTH * 0.72,
       Math.min(TABLE_HALF_WIDTH * 0.72, ball.pos.x * 0.35 + vxPad * 0.14),
     );
-    let targetZ = isPerfect ? -0.94 - power * 0.22 : -0.68 - power * 0.30;
+    let targetDepth = isPerfect ? 0.94 + power * 0.22 : 0.68 + power * 0.30;
     const isWildMaxPower = power > 0.88 && assistLevel !== 'casual';
     let faultNetClip = false;
 
     if (isWildMaxPower && !isPerfect) {
       const roll = Math.random();
       if (roll < 0.06) {
-        targetZ = -TABLE_HALF_LENGTH - 0.18; // Wild long serve fault
+        targetDepth = TABLE_HALF_LENGTH + 0.18; // Wild long serve fault
       } else if (roll < 0.12) {
         faultNetClip = true; // Clips into net
       }
     }
+    const targetZ = targetDepth * dirToOpp;
 
     const startPos = {
       x: ball.pos.x,
       y: Math.max(0.95, Math.min(1.42, ball.pos.y)),
-      z: Math.max(1.22, Math.min(1.48, ball.pos.z)),
+      z: isFar
+        ? Math.min(-1.22, Math.max(-1.48, ball.pos.z))
+        : Math.max(1.22, Math.min(1.48, ball.pos.z)),
     };
 
     if (this.simplifiedServe) {
@@ -452,7 +471,7 @@ export class MatchMode {
         realisticSpin,
       );
     } else {
-      const ownBounceZ = isPerfect ? 0.56 : 0.66;
+      const ownBounceZ = (isPerfect ? 0.56 : 0.66) * (isFar ? -1 : 1);
       ball.vel = solveServeVelocity(startPos, ownBounceZ, targetX, targetZ, spin, realisticSpin);
       if (faultNetClip) {
         ball.vel.z *= 0.74;
@@ -465,7 +484,7 @@ export class MatchMode {
     ball.active = true;
     ball.resting = false;
     ball.fadeOut = 1;
-    ball.lastHitBy = 'player';
+    ball.lastHitBy = this.server;
     ball.bouncesOnPlayer = 0;
     ball.bouncesOnAI = 0;
     ball.hitNet = false;
@@ -507,7 +526,9 @@ export class MatchMode {
 
     if (this.phase === 'SERVE_READY') {
       if (this.server === 'player') {
-        this.parkBallForPlayerServe(ball, playerPaddleX);
+        this.parkBallForPlayerServe(ball, playerPaddleX, 'player');
+      } else if (this.humanP2) {
+        this.parkBallForPlayerServe(ball, playerPaddleX, 'ai');
       } else {
         ball.active = false;
         if (this.phaseTimer >= 0.85) {
@@ -553,7 +574,7 @@ export class MatchMode {
     }
 
     if (ev.type === 'paddle' && ev.owner) {
-      if (this.phase === 'SERVE_TOSS' && ev.owner === 'player') {
+      if (this.phase === 'SERVE_TOSS' && ev.owner === this.server) {
         this.phase = 'SERVE_IN_FLIGHT';
         this.phaseTimer = 0;
         this.rallyHits = 1;

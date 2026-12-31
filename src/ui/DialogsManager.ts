@@ -3,6 +3,7 @@ import type {
   PaddleSkinId,
   PlayerProfileData,
   TableThemeId,
+  VersusConfig,
 } from '../types';
 import {
   ACHIEVEMENTS,
@@ -22,6 +23,7 @@ export interface DialogsCallbacks {
   onReturnLobby: () => void;
   onResultNextTour: (nextStageNum: number) => void;
   onResultReplay: () => void;
+  onStartVersus?: (cfg: VersusConfig) => void;
 }
 
 export class DialogsManager {
@@ -31,6 +33,7 @@ export class DialogsManager {
   private guideDialog = document.getElementById('guide-dialog') as HTMLDialogElement;
   private pauseDialog = document.getElementById('pause-dialog') as HTMLDialogElement;
   private resultDialog = document.getElementById('result-dialog') as HTMLDialogElement;
+  private versusDialog = document.getElementById('versus-dialog') as HTMLDialogElement;
 
   private pendingNextStage: number | null = null;
   private callbacks: DialogsCallbacks;
@@ -44,9 +47,20 @@ export class DialogsManager {
       this.profileDialog,
       this.guideDialog,
       this.pauseDialog,
+      this.versusDialog,
     ]) {
       attachDialogLightDismissFallback(dlg);
     }
+
+    document.getElementById('btn-versus-start')?.addEventListener('click', () => {
+      const pts = Number((document.getElementById('opt-versus-points') as HTMLSelectElement).value);
+      const layout = (document.getElementById('opt-versus-layout') as HTMLSelectElement).value as 'mouse' | 'camera';
+      this.versusDialog.close();
+      callbacks.onStartVersus?.({
+        targetPoints: pts === 5 ? 5 : 11,
+        leftSideControl: layout === 'camera' ? 'camera' : 'mouse',
+      });
+    });
 
     // Result dialog cannot be dismissed by backdrop click; Esc returns cleanly to lobby
     this.resultDialog.addEventListener('cancel', (e) => {
@@ -282,6 +296,26 @@ export class DialogsManager {
 
   openPause(): void {
     if (!this.pauseDialog.open) this.pauseDialog.showModal();
+  }
+
+  closePause(): void {
+    if (this.pauseDialog.open) this.pauseDialog.close();
+  }
+
+  openVersusSetup(): void {
+    if (!this.versusDialog.open) this.versusDialog.showModal();
+  }
+
+  hasAnyOpenModal(): boolean {
+    return (
+      this.tourDialog.open ||
+      this.armoryDialog.open ||
+      this.profileDialog.open ||
+      this.guideDialog.open ||
+      this.pauseDialog.open ||
+      this.resultDialog.open ||
+      this.versusDialog.open
+    );
   }
 
   isArmoryOpen(): boolean {

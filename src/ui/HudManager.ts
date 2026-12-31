@@ -17,6 +17,11 @@ export interface HudCallbacks {
   onModeChange: (mode: GameModeId) => void;
   onStartTour: () => void;
   onOpenTourSelect: () => void;
+  onOpenVersusSetup: () => void;
+  onStartTutorial: (lessonIdx?: number) => void;
+  onSkipTutorialCamera: () => void;
+  onDismissWelcome: () => void;
+  onSkipReplay: () => void;
   onOpenLobby: () => void;
   onOpenArmory: () => void;
   onOpenProfile: () => void;
@@ -43,28 +48,55 @@ const SPIN_LABELS: Record<string, string> = {
 
 const CONTROL_BADGES: Record<ControlMode, { chip: string; full: string; tip: string }> = {
   camera: {
-    chip: '☝️ 指尖体感',
-    full: '☝️ 摄像头指尖体感',
-    tip: '伸出食指即可控拍 · 食指向上一挑抛球 · 最高点绿环击球触发完美发球 · 按 V 切视角',
+    chip: '✋ 混合体感',
+    full: '✋ 摄像头混合体感',
+    tip: '掌心+指尖混合定位 · 上挑抛球 · 绿环击球触发完美发球 · V 切视角 · P/Esc 暂停',
   },
   mouse: {
     chip: '🖱️ 鼠标',
     full: '🖱️ 鼠标爽快操控',
-    tip: '发球：单击左键/空格抛球 → 移动或再点左键击球（最高点绿环完美加速）· 按 V 切视角',
+    tip: '抛球后按 W上旋 S下旋 A/D侧旋 Q/E侧上·下（长按空格高抛）· V 切视角 · P/Esc 暂停',
   },
 };
 
 export class HudManager {
   private lobbyOverlay = document.getElementById('lobby-overlay')!;
+  private lobbyModeDeck = document.getElementById('lobby-mode-deck')!;
+  private slantCards = Array.from(document.querySelectorAll<HTMLElement>('.slant-card'));
+  private activeCardIdx = 0;
+
   private lobbyLevel = document.getElementById('lobby-level')!;
   private lobbyXpFill = document.getElementById('lobby-xp-fill')!;
   private lobbyCoins = document.getElementById('lobby-coins')!;
   private lobbyTourProgress = document.getElementById('lobby-tour-progress')!;
   private lobbyTourDesc = document.getElementById('lobby-tour-desc')!;
   private lobbyArcadeBest = document.getElementById('lobby-arcade-best')!;
+  private lobbyTutorialProgress = document.getElementById('lobby-tutorial-progress')!;
+  private welcomeToast = document.getElementById('lobby-welcome-toast')!;
   private btnLobbyControl = document.getElementById('btn-lobby-control') as HTMLButtonElement;
 
   private ingameHud = document.getElementById('ingame-hud')!;
+  private splitDivider = document.getElementById('split-divider')!;
+  private splitBadgeLeft = document.getElementById('split-badge-left')!;
+  private splitBadgeRight = document.getElementById('split-badge-right')!;
+  private versusFeverP1 = document.getElementById('versus-fever-p1')!;
+  private versusFeverP2 = document.getElementById('versus-fever-p2')!;
+  private vP1Pct = document.getElementById('v-p1-pct')!;
+  private vP1Fill = document.getElementById('v-p1-fill')!;
+  private vP2Pct = document.getElementById('v-p2-pct')!;
+  private vP2Fill = document.getElementById('v-p2-fill')!;
+
+  private tutorialBanner = document.getElementById('tutorial-banner')!;
+  private tutTitle = document.getElementById('tut-title')!;
+  private tutHint = document.getElementById('tut-hint')!;
+  private tutPills = document.getElementById('tut-lesson-pills')!;
+  private tutProgFill = document.getElementById('tut-prog-fill')!;
+  private tutProgText = document.getElementById('tut-prog-text')!;
+  private btnTutSkipCam = document.getElementById('btn-tut-skip-cam') as HTMLButtonElement;
+  private btnTutNext = document.getElementById('btn-tut-next') as HTMLButtonElement;
+  private currentTutLesson = 0;
+
+  private replayBanner = document.getElementById('replay-banner') as HTMLButtonElement;
 
   private calloutBox = document.getElementById('callout-box')!;
   private calloutMain = document.getElementById('callout-main')!;
@@ -106,6 +138,7 @@ export class HudManager {
   private lblPInterval = document.getElementById('lbl-p-interval')!;
   private selectPPlacement = document.getElementById('select-p-placement') as HTMLSelectElement;
 
+  private hudBottomLeft = document.querySelector('.hud-bottom-left') as HTMLElement;
   private teleSpeed = document.getElementById('tele-speed')!;
   private teleSpin = document.getElementById('tele-spin')!;
   private teleSpinPill = document.getElementById('tele-spin-pill')!;
@@ -134,12 +167,58 @@ export class HudManager {
   public readonly pipCanvas = document.getElementById('pip-canvas') as HTMLCanvasElement;
 
   constructor(callbacks: HudCallbacks) {
+    // Apex/OW2 style slanted card hover, keyboard arrows, wheel & Enter launch
+    this.slantCards.forEach((card, idx) => {
+      card.addEventListener('pointerenter', () => this.setActiveCard(idx));
+      card.addEventListener('click', (e) => {
+        if ((e.target as HTMLElement).closest('button')) return;
+        if (this.activeCardIdx !== idx) {
+          this.setActiveCard(idx);
+        } else {
+          this.launchCardMode(card.dataset.modeKey ?? 'tour', callbacks);
+        }
+      });
+    });
+
+    this.lobbyOverlay.addEventListener(
+      'wheel',
+      (e) => {
+        if (this.lobbyOverlay.classList.contains('hidden')) return;
+        if (Math.abs(e.deltaY) + Math.abs(e.deltaX) < 12) return;
+        const dir = e.deltaY + e.deltaX > 0 ? 1 : -1;
+        this.setActiveCard((this.activeCardIdx + dir + this.slantCards.length) % this.slantCards.length);
+      },
+      { passive: true },
+    );
+
+    window.addEventListener('keydown', (e) => {
+      if (this.lobbyOverlay.classList.contains('hidden')) return;
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
+      if (e.code === 'ArrowRight') {
+        this.setActiveCard((this.activeCardIdx + 1) % this.slantCards.length);
+      } else if (e.code === 'ArrowLeft') {
+        this.setActiveCard((this.activeCardIdx - 1 + this.slantCards.length) % this.slantCards.length);
+      } else if (e.code === 'Enter') {
+        const card = this.slantCards[this.activeCardIdx];
+        if (card) this.launchCardMode(card.dataset.modeKey ?? 'tour', callbacks);
+      }
+    });
+
     // Lobby actions
     document.getElementById('btn-start-tour')?.addEventListener('click', () => callbacks.onStartTour());
     document.getElementById('btn-choose-stage')?.addEventListener('click', () => callbacks.onOpenTourSelect());
     document.getElementById('btn-start-match')?.addEventListener('click', () => callbacks.onModeChange('match'));
+    document.getElementById('btn-start-versus')?.addEventListener('click', () => callbacks.onOpenVersusSetup());
     document.getElementById('btn-start-arcade')?.addEventListener('click', () => callbacks.onModeChange('arcade'));
     document.getElementById('btn-start-practice')?.addEventListener('click', () => callbacks.onModeChange('practice'));
+    document.getElementById('btn-start-tutorial')?.addEventListener('click', () => callbacks.onStartTutorial());
+    document.getElementById('btn-welcome-tutorial')?.addEventListener('click', () => {
+      callbacks.onDismissWelcome();
+      callbacks.onStartTutorial(0);
+    });
+    document.getElementById('btn-welcome-dismiss')?.addEventListener('click', () => callbacks.onDismissWelcome());
+
     document.getElementById('btn-open-armory')?.addEventListener('click', () => callbacks.onOpenArmory());
     document.getElementById('btn-lobby-coins')?.addEventListener('click', () => callbacks.onOpenArmory());
     document.getElementById('btn-open-profile')?.addEventListener('click', () => callbacks.onOpenProfile());
@@ -153,9 +232,18 @@ export class HudManager {
       btn.addEventListener('click', () => {
         const mode = btn.dataset.mode as GameModeId;
         if (mode === 'tour') callbacks.onStartTour();
+        else if (mode === 'versus') callbacks.onOpenVersusSetup();
+        else if (mode === 'tutorial') callbacks.onStartTutorial();
         else callbacks.onModeChange(mode);
       });
     }
+
+    this.replayBanner.addEventListener('click', () => callbacks.onSkipReplay());
+    this.btnTutSkipCam.addEventListener('click', () => callbacks.onSkipTutorialCamera());
+    this.btnTutNext.addEventListener('click', () => {
+      if (this.currentTutLesson < 4) callbacks.onStartTutorial(this.currentTutLesson + 1);
+      else callbacks.onOpenLobby();
+    });
 
     this.btnToggleControl.addEventListener('click', () => callbacks.onToggleControl());
     this.btnToggleView.addEventListener('click', () => callbacks.onToggleCameraView());
@@ -206,6 +294,36 @@ export class HudManager {
       this.pipBody.classList.toggle('hidden', this.pipCollapsed);
       collapseBtn.textContent = this.pipCollapsed ? '+' : '−';
     });
+
+    // Build tutorial lesson pills 1..5
+    for (let i = 0; i < 5; i++) {
+      const pill = document.createElement('button');
+      pill.type = 'button';
+      pill.className = 'tut-pill';
+      pill.textContent = `L${i + 1}`;
+      pill.dataset.lesson = String(i);
+      pill.addEventListener('click', () => callbacks.onStartTutorial(i));
+      this.tutPills.appendChild(pill);
+    }
+  }
+
+  private setActiveCard(idx: number): void {
+    this.activeCardIdx = idx;
+    this.slantCards.forEach((c, i) => {
+      c.classList.toggle('active-card', i === idx);
+    });
+    // Subtle horizontal parallax shift tied to selected card
+    const offset = (2.5 - idx) * 6;
+    this.lobbyModeDeck.style.transform = `translateX(${offset}px)`;
+  }
+
+  private launchCardMode(key: string, callbacks: HudCallbacks): void {
+    if (key === 'tour') callbacks.onStartTour();
+    else if (key === 'match') callbacks.onModeChange('match');
+    else if (key === 'versus') callbacks.onOpenVersusSetup();
+    else if (key === 'arcade') callbacks.onModeChange('arcade');
+    else if (key === 'practice') callbacks.onModeChange('practice');
+    else if (key === 'tutorial') callbacks.onStartTutorial();
   }
 
   syncSettings(settings: GameSettings): void {
@@ -241,11 +359,9 @@ export class HudManager {
   }
 
   update(snap: HudSnapshot): void {
-    // Toggle Lobby vs In-game HUD cleanly
     this.lobbyOverlay.classList.toggle('hidden', !snap.inLobby);
     this.ingameHud.classList.toggle('hidden', snap.inLobby);
 
-    // Sync Lobby profile badges
     this.lobbyLevel.textContent = `Lv.${snap.level}`;
     this.lobbyXpFill.style.width = `${Math.max(8, Math.round(snap.levelProgress * 100))}%`;
     this.lobbyCoins.textContent = String(snap.profile.coins);
@@ -257,14 +373,67 @@ export class HudManager {
       : `第 ${curStage.stage}/5 站 · ${curStage.rivalName}`;
     this.lobbyTourDesc.textContent = `${curStage.title}（${curStage.rivalTitle}·${curStage.rivalName}）：${curStage.description}`;
     this.lobbyArcadeBest.textContent = `最高 ${Math.max(snap.arcade.highScore, snap.profile.stats.arcadeHighScore)}`;
+    this.lobbyTutorialProgress.textContent = `${snap.profile.completedTutorials.length}/5 课`;
+    this.welcomeToast.classList.toggle('hidden', snap.profile.tutorialPromptSeen);
 
     if (snap.inLobby) return;
+
+    const isVersus = snap.mode === 'versus';
+    const isTutorial = snap.mode === 'tutorial';
+    const isMatchLike = snap.mode === 'match' || snap.mode === 'tour' || isVersus;
+
+    this.replayBanner.classList.toggle('hidden', !snap.replayPlaying);
+
+    // Split-screen 2P overlays
+    this.splitDivider.classList.toggle('hidden', !isVersus);
+    this.splitBadgeLeft.classList.toggle('hidden', !isVersus);
+    this.splitBadgeRight.classList.toggle('hidden', !isVersus);
+    this.versusFeverP1.classList.toggle('hidden', !isVersus);
+    this.versusFeverP2.classList.toggle('hidden', !isVersus);
+    this.hudBottomLeft.classList.toggle('hidden', isVersus);
+
+    if (isVersus && snap.versus) {
+      const leftMouse = snap.versus.leftSideControl === 'mouse';
+      this.splitBadgeLeft.textContent = leftMouse ? 'P1 · 🖱️ 鼠标' : 'P2 · ✋ 体感';
+      this.splitBadgeRight.textContent = leftMouse ? 'P2 · ✋ 体感' : 'P1 · 🖱️ 鼠标';
+      this.vP1Pct.textContent = snap.versus.p1FeverReady ? 'MAX!' : `${snap.versus.p1FeverEnergy}%`;
+      this.vP1Fill.style.width = `${snap.versus.p1FeverEnergy}%`;
+      this.vP1Fill.classList.toggle('ready', snap.versus.p1FeverReady);
+      this.vP2Pct.textContent = snap.versus.p2FeverReady ? 'MAX!' : `${snap.versus.p2FeverEnergy}%`;
+      this.vP2Fill.style.width = `${snap.versus.p2FeverEnergy}%`;
+      this.vP2Fill.classList.toggle('ready', snap.versus.p2FeverReady);
+    }
+
+    // Tutorial banner
+    this.tutorialBanner.classList.toggle('hidden', !isTutorial || !snap.tutorial);
+    if (isTutorial && snap.tutorial) {
+      this.currentTutLesson = snap.tutorial.lessonIndex;
+      this.tutTitle.textContent = `第 ${snap.tutorial.lessonIndex + 1} 课 · ${snap.tutorial.title}`;
+      this.tutHint.textContent = snap.tutorial.hint;
+      const pct = Math.min(100, Math.round((snap.tutorial.progress / Math.max(1, snap.tutorial.target)) * 100));
+      this.tutProgFill.style.width = `${pct}%`;
+      this.tutProgText.textContent = snap.tutorial.lessonCleared
+        ? '✅ 已完成'
+        : `${snap.tutorial.progress}/${snap.tutorial.target}`;
+      this.btnTutSkipCam.classList.toggle(
+        'hidden',
+        !snap.tutorial.requiresCamera || snap.tutorial.lessonCleared,
+      );
+      this.btnTutNext.classList.toggle('hidden', !snap.tutorial.lessonCleared);
+      this.btnTutNext.textContent = snap.tutorial.lessonIndex < 4 ? '下一课 ▶' : '返回大厅';
+
+      const pillEls = Array.from(this.tutPills.querySelectorAll<HTMLButtonElement>('.tut-pill'));
+      for (const el of pillEls) {
+        const li = Number(el.dataset.lesson);
+        el.classList.toggle('active', li === snap.tutorial.lessonIndex);
+        el.classList.toggle('done', snap.tutorial.completedLessons.includes(li));
+      }
+    }
 
     // Active mode tab & panels
     for (const btn of this.modeButtons) {
       btn.classList.toggle('active', btn.dataset.mode === snap.mode);
     }
-    const isMatchLike = snap.mode === 'match' || snap.mode === 'tour';
     this.boardMatch.classList.toggle('hidden', !isMatchLike);
     this.boardArcade.classList.toggle('hidden', snap.mode !== 'arcade');
     this.boardPractice.classList.toggle('hidden', snap.mode !== 'practice');
@@ -273,11 +442,11 @@ export class HudManager {
     if (isMatchLike) {
       this.scorePlayer.textContent = String(snap.match.playerScore);
       this.scoreAi.textContent = String(snap.match.aiScore);
-      this.labelOpponent.textContent = snap.match.rivalLabel;
+      this.labelOpponent.textContent = isVersus ? 'P2' : snap.match.rivalLabel;
       this.dotPlayerServe.classList.toggle('active', snap.match.server === 'player');
       this.dotAiServe.classList.toggle('active', snap.match.server === 'ai');
 
-      this.quickAiDiff.classList.toggle('hidden', snap.mode === 'tour');
+      this.quickAiDiff.classList.toggle('hidden', snap.mode !== 'match');
       this.tourStageChip.classList.toggle('hidden', snap.mode !== 'tour');
       if (snap.mode === 'tour' && snap.tourStage) {
         this.tourStageChip.textContent = `第${snap.tourStage.stage}站`;
@@ -324,7 +493,11 @@ export class HudManager {
 
     // Serve / Restart prompt
     let promptText: string | null = null;
-    if (isMatchLike) {
+    if (snap.replayPlaying) {
+      promptText = null;
+    } else if (isMatchLike) {
+      promptText = snap.match.servePrompt;
+    } else if (isTutorial && snap.tutorial && (snap.tutorial.lessonIndex === 1 || snap.tutorial.lessonIndex === 2)) {
       promptText = snap.match.servePrompt;
     } else if (snap.mode === 'arcade' && snap.arcade.gameOver) {
       promptText = `最终得分 ${snap.arcade.score} · 点击再来一局`;

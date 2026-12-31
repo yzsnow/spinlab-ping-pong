@@ -17,6 +17,9 @@ export interface SpinlabDesktopBridge {
   repoUrl: string;
   releasesUrl: string;
   getVersion: () => Promise<string>;
+  setFullscreen?: (flag: boolean) => Promise<boolean>;
+  getFullscreen?: () => Promise<boolean>;
+  onFullscreenChange?: (cb: (isFull: boolean) => void) => () => void;
   checkForUpdates: () => Promise<{ ok: boolean }>;
   downloadUpdate: () => Promise<{ ok: boolean }>;
   installUpdate: () => Promise<{ ok: boolean }>;

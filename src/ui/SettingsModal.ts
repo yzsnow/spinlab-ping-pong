@@ -46,6 +46,10 @@ export class SettingsModal {
   private optCrowd: HTMLInputElement;
   private optPip: HTMLInputElement;
   private optMuted: HTMLInputElement;
+  private optReplay: HTMLInputElement;
+  private optFullscreen: HTMLInputElement;
+  private optGraphicsQuality: HTMLSelectElement;
+  private optFpsLimit: HTMLSelectElement;
 
   constructor(callbacks: SettingsCallbacks) {
     this.dialog = document.getElementById('settings-dialog') as HTMLDialogElement;
@@ -69,6 +73,10 @@ export class SettingsModal {
     this.optCrowd = document.getElementById('opt-crowd') as HTMLInputElement;
     this.optPip = document.getElementById('opt-pip') as HTMLInputElement;
     this.optMuted = document.getElementById('opt-muted') as HTMLInputElement;
+    this.optReplay = document.getElementById('opt-replay') as HTMLInputElement;
+    this.optFullscreen = document.getElementById('opt-fullscreen') as HTMLInputElement;
+    this.optGraphicsQuality = document.getElementById('opt-graphics-quality') as HTMLSelectElement;
+    this.optFpsLimit = document.getElementById('opt-fps-limit') as HTMLSelectElement;
 
     attachDialogLightDismissFallback(this.dialog);
 
@@ -126,6 +134,22 @@ export class SettingsModal {
     this.optMuted.addEventListener('change', () => {
       callbacks.onChange({ muted: this.optMuted.checked });
     });
+    this.optReplay.addEventListener('change', () => {
+      callbacks.onChange({ replayEnabled: this.optReplay.checked });
+    });
+    this.optFullscreen.addEventListener('change', () => {
+      callbacks.onChange({ fullscreen: this.optFullscreen.checked });
+    });
+    this.optGraphicsQuality.addEventListener('change', () => {
+      callbacks.onChange({
+        graphicsQuality: this.optGraphicsQuality.value as GameSettings['graphicsQuality'],
+      });
+    });
+    this.optFpsLimit.addEventListener('change', () => {
+      callbacks.onChange({
+        fpsLimit: Number(this.optFpsLimit.value) as GameSettings['fpsLimit'],
+      });
+    });
 
     document.getElementById('btn-dialog-calibrate')?.addEventListener('click', () => {
       this.dialog.close();
@@ -160,5 +184,13 @@ export class SettingsModal {
     this.optCrowd.checked = settings.crowdAudioEnabled;
     this.optPip.checked = settings.showWebcamPip;
     this.optMuted.checked = settings.muted;
+    this.optReplay.checked = settings.replayEnabled;
+    this.optFullscreen.checked = settings.fullscreen;
+    this.optGraphicsQuality.value = settings.graphicsQuality;
+    this.optFpsLimit.value = String(settings.fpsLimit);
+  }
+
+  isOpen(): boolean {
+    return this.dialog.open;
   }
 }

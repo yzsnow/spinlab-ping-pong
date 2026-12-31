@@ -23,6 +23,7 @@ function bootstrap(): void {
 
   const dialogs = new DialogsManager({
     onSelectTourStage: (stageNum) => engine.startTourStage(stageNum),
+    onStartVersus: (cfg) => engine.startVersusMatch(cfg),
     onBuyOrEquipPaddle: (id) => {
       const res = engine.buyOrEquipPaddle(id);
       dialogs.renderArmory(engine.profile.getData());
@@ -48,6 +49,11 @@ function bootstrap(): void {
     onModeChange: (mode) => engine.setMode(mode),
     onStartTour: () => engine.startTourStage(),
     onOpenTourSelect: () => dialogs.openTourSelector(engine.profile.getData()),
+    onOpenVersusSetup: () => dialogs.openVersusSetup(),
+    onStartTutorial: (lessonIdx) => engine.startTutorial(lessonIdx),
+    onSkipTutorialCamera: () => engine.skipTutorialCamera(),
+    onDismissWelcome: () => engine.dismissWelcomeToast(),
+    onSkipReplay: () => engine.skipReplay(),
     onOpenLobby: () => engine.openLobby(),
     onOpenArmory: () => dialogs.openArmory(engine.profile.getData()),
     onOpenProfile: () =>
@@ -65,7 +71,7 @@ function bootstrap(): void {
     },
     onRestart: () => engine.restartCurrentMode(),
     onServeClick: () => {
-      const isMatchLike = engine.mode === 'match' || engine.mode === 'tour';
+      const isMatchLike = engine.mode === 'match' || engine.mode === 'tour' || engine.mode === 'versus';
       if (engine.mode === 'arcade' || (isMatchLike && lastMatchOver)) {
         engine.restartCurrentMode();
       } else {
@@ -100,9 +106,19 @@ function bootstrap(): void {
     onCloseResult: () => {
       dialogs.closeResult();
     },
+    onTogglePause: () => {
+      if (settingsModal.isOpen()) return;
+      if (engine.paused) {
+        dialogs.closePause();
+        engine.setPaused(false);
+        return;
+      }
+      if (dialogs.hasAnyOpenModal()) return;
+      engine.setPaused(true);
+      dialogs.openPause();
+    },
   });
 
-  // Allow Space / canvas click during MATCH_OVER to replay cleanly even when result dialog is open
   window.addEventListener('keydown', (e) => {
     if (e.code === 'Space' && dialogs.isResultOpen()) {
       e.preventDefault();

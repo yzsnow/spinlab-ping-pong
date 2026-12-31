@@ -4,7 +4,7 @@ export interface Vec3 {
   z: number;
 }
 
-export type GameModeId = 'tour' | 'match' | 'arcade' | 'practice';
+export type GameModeId = 'tour' | 'match' | 'versus' | 'arcade' | 'practice' | 'tutorial';
 export type ControlMode = 'mouse' | 'camera';
 export type CameraViewId = 'standard' | 'low' | 'high' | 'broadcast';
 export type AssistLevel = 'casual' | 'standard' | 'pro';
@@ -168,6 +168,10 @@ export interface GameSettings {
   feverEnabled: boolean;
   crowdAudioEnabled: boolean;
   realisticSpin: boolean;
+  replayEnabled: boolean;
+  fullscreen: boolean;
+  graphicsQuality: 'auto' | 'low' | 'medium' | 'high';
+  fpsLimit: 0 | 30 | 60 | 120;
 }
 
 export function detectDefaultControlMode(): ControlMode {
@@ -192,6 +196,10 @@ export const DEFAULT_SETTINGS: GameSettings = {
   feverEnabled: true,
   crowdAudioEnabled: true,
   realisticSpin: false,
+  replayEnabled: true,
+  fullscreen: true,
+  graphicsQuality: 'auto',
+  fpsLimit: 0,
 };
 
 export interface PracticeConfig {
@@ -264,6 +272,32 @@ export interface CareerStats {
   feverSmashes: number;
 }
 
+export interface VersusConfig {
+  targetPoints: 5 | 11;
+  leftSideControl: 'mouse' | 'camera';
+}
+
+export interface VersusSnapshot {
+  targetPoints: 5 | 11;
+  leftSideControl: 'mouse' | 'camera';
+  p1FeverEnergy: number;
+  p2FeverEnergy: number;
+  p1FeverReady: boolean;
+  p2FeverReady: boolean;
+}
+
+export interface TutorialSnapshot {
+  lessonIndex: number;
+  title: string;
+  objective: string;
+  hint: string;
+  progress: number;
+  target: number;
+  completedLessons: number[];
+  lessonCleared: boolean;
+  requiresCamera: boolean;
+}
+
 export interface PlayerProfileData {
   coins: number;
   xp: number;
@@ -274,6 +308,8 @@ export interface PlayerProfileData {
   unlockedTourStage: number; // 1..5
   completedTourStages: number[];
   unlockedAchievements: string[];
+  completedTutorials: number[];
+  tutorialPromptSeen: boolean;
   stats: CareerStats;
 }
 
@@ -297,11 +333,14 @@ export interface HudSnapshot {
   mode: GameModeId;
   paused: boolean;
   inLobby: boolean;
+  replayPlaying?: boolean;
   feverEnergy: number; // 0..100
   feverReady: boolean;
   telemetry: ShotTelemetry;
   match: MatchSnapshot;
   arcade: ArcadeSnapshot;
+  versus?: VersusSnapshot;
+  tutorial?: TutorialSnapshot;
   practice: {
     config: PracticeConfig;
     stats: PracticeStats;

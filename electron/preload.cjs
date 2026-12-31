@@ -8,6 +8,15 @@ contextBridge.exposeInMainWorld('spinlabDesktop', {
   repoUrl: REPO_URL,
   releasesUrl: RELEASES_URL,
   getVersion: () => ipcRenderer.invoke('app:get-version'),
+  setFullscreen: (flag) => ipcRenderer.invoke('window:set-fullscreen', Boolean(flag)),
+  getFullscreen: () => ipcRenderer.invoke('window:get-fullscreen'),
+  onFullscreenChange: (callback) => {
+    const handler = (_event, isFull) => callback(Boolean(isFull));
+    ipcRenderer.on('window:fullscreen-changed', handler);
+    return () => {
+      ipcRenderer.removeListener('window:fullscreen-changed', handler);
+    };
+  },
   checkForUpdates: () => ipcRenderer.invoke('updater:check'),
   downloadUpdate: () => ipcRenderer.invoke('updater:download'),
   installUpdate: () => ipcRenderer.invoke('updater:install'),

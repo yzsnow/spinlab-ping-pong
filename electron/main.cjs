@@ -218,6 +218,21 @@ async function checkUpdatesWithFallback(silent = false) {
 function registerIpcHandlers() {
   ipcMain.handle('app:get-version', () => app.getVersion());
 
+  ipcMain.handle('window:set-fullscreen', (_event, flag) => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.setFullScreen(Boolean(flag));
+      return mainWindow.isFullScreen();
+    }
+    return false;
+  });
+
+  ipcMain.handle('window:get-fullscreen', () => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      return mainWindow.isFullScreen();
+    }
+    return false;
+  });
+
   ipcMain.handle('updater:check', async () => checkUpdatesWithFallback(false));
 
   ipcMain.handle('updater:download', async () => {
@@ -300,6 +315,7 @@ function createWindow() {
     minWidth: 960,
     minHeight: 640,
     center: true,
+    fullscreen: true,
     show: false,
     backgroundColor: '#0a1220',
     autoHideMenuBar: true,
@@ -323,6 +339,14 @@ function createWindow() {
         void checkUpdatesWithFallback(true);
       }, 4000);
     }
+  });
+
+  // Sync fullscreen changes (including F11 / OS exit) back to renderer settings
+  win.on('enter-full-screen', () => {
+    if (!win.isDestroyed()) win.webContents.send('window:fullscreen-changed', true);
+  });
+  win.on('leave-full-screen', () => {
+    if (!win.isDestroyed()) win.webContents.send('window:fullscreen-changed', false);
   });
 
   // F11 toggles fullscreen cleanly
@@ -395,7 +419,10 @@ app.whenReady().then(() => {
       url.startsWith(`${APP_SCHEME}://${APP_HOST}`) ||
       url.startsWith('http://localhost') ||
       url.startsWith('http://127.0.0.1');
-    callback(isTrusted && (permission === 'media' || permission === 'fullscreen'));
+    callback(
+      isTrusted &&
+        (permission === 'media' || permission === 'fullscreen' || permission === 'pointerLock'),
+    );
   });
 
   createWindow();
