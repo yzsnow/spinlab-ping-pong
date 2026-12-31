@@ -228,27 +228,40 @@ for (const t of targets) {
   console.log(`Generated public/icons/${t.file} (${png.length} bytes)`);
 }
 
-// Generate Native Android mipmap icons if folder exists
-const androidRes = path.join(root, 'android', 'app', 'src', 'main', 'res');
-if (fs.existsSync(androidRes)) {
-  const densities = [
-    { dir: 'mipmap-mdpi', launcher: 48, fg: 108 },
-    { dir: 'mipmap-hdpi', launcher: 72, fg: 162 },
-    { dir: 'mipmap-xhdpi', launcher: 96, fg: 216 },
-    { dir: 'mipmap-xxhdpi', launcher: 144, fg: 324 },
-    { dir: 'mipmap-xxxhdpi', launcher: 192, fg: 432 },
-  ];
-  for (const d of densities) {
-    const targetDir = path.join(androidRes, d.dir);
-    if (!fs.existsSync(targetDir)) continue;
-    const stdPng = renderIcon(d.launcher, false);
-    const fgPng = renderIcon(d.fg, true);
-    fs.writeFileSync(path.join(targetDir, 'ic_launcher.png'), stdPng);
-    fs.writeFileSync(path.join(targetDir, 'ic_launcher_round.png'), stdPng);
-    fs.writeFileSync(path.join(targetDir, 'ic_launcher_foreground.png'), fgPng);
-  }
-  console.log('Synced branded Android mipmap launcher icons');
+// Generate Windows Desktop App icon (build/icon.ico + build/icon.png)
+const buildDir = path.join(root, 'build');
+fs.mkdirSync(buildDir, { recursive: true });
+
+const winPng512 = renderIcon(512, false);
+fs.writeFileSync(path.join(buildDir, 'icon.png'), winPng512);
+
+// Standard Windows ICO containing 256x256, 64x64, 48x48, 32x32, 16x16 PNG images (Vista+ native format)
+const icoSizes = [256, 64, 48, 32, 16];
+const icoPngs = icoSizes.map((s) => renderIcon(s, false));
+const headerSize = 6 + icoSizes.length * 16;
+let dataOffset = headerSize;
+const header = Buffer.alloc(headerSize);
+header.writeUInt16LE(0, 0); // Reserved
+header.writeUInt16LE(1, 2); // Type = 1 (ICO)
+header.writeUInt16LE(icoSizes.length, 4); // Image count
+
+for (let i = 0; i < icoSizes.length; i++) {
+  const s = icoSizes[i];
+  const pngBuf = icoPngs[i];
+  const entryOff = 6 + i * 16;
+  header.writeUInt8(s >= 256 ? 0 : s, entryOff + 0); // Width (0 = 256)
+  header.writeUInt8(s >= 256 ? 0 : s, entryOff + 1); // Height (0 = 256)
+  header.writeUInt8(0, entryOff + 2); // Color palette
+  header.writeUInt8(0, entryOff + 3); // Reserved
+  header.writeUInt16LE(1, entryOff + 4); // Color planes
+  header.writeUInt16LE(32, entryOff + 6); // Bits per pixel
+  header.writeUInt32LE(pngBuf.length, entryOff + 8); // Size in bytes
+  header.writeUInt32LE(dataOffset, entryOff + 12); // Offset
+  dataOffset += pngBuf.length;
 }
+const icoBuffer = Buffer.concat([header, ...icoPngs]);
+fs.writeFileSync(path.join(buildDir, 'icon.ico'), icoBuffer);
+console.log(`Generated build/icon.ico (${icoBuffer.length} bytes) & build/icon.png`);
 
 const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
   <defs>

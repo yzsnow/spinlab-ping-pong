@@ -4,14 +4,6 @@ import { DialogsManager } from './ui/DialogsManager';
 import { HudManager } from './ui/HudManager';
 import { SettingsModal } from './ui/SettingsModal';
 
-function registerPwaServiceWorker(): void {
-  if (import.meta.env.PROD && typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
-    window.addEventListener('load', () => {
-      void navigator.serviceWorker.register('/sw.js').catch(() => {});
-    });
-  }
-}
-
 function bootstrap(): void {
   const container = document.getElementById('canvas-container');
   if (!container) throw new Error('Missing #canvas-container');
@@ -61,6 +53,7 @@ function bootstrap(): void {
       dialogs.openProfile(engine.profile.getData(), engine.profile.getLevelInfo().level),
     onOpenGuide: () => dialogs.openGuide(),
     onToggleControl: () => engine.cycleControlMode(),
+    onToggleCameraView: () => engine.cycleCameraView(),
     onOpenSettings: () => {
       settingsModal.sync(engine.settings);
       settingsModal.open();
@@ -109,7 +102,6 @@ function bootstrap(): void {
   hud.syncSettings(engine.settings);
   settingsModal.sync(engine.settings);
   void engine.start();
-  registerPwaServiceWorker();
 }
 
 bootstrap();

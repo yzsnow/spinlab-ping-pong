@@ -11,6 +11,7 @@ import type {
 } from '../types';
 import { TABLE_HALF_LENGTH, TABLE_HALF_WIDTH } from '../physics/constants';
 import { TOURNAMENT_STAGES, getTournamentStage } from '../progression/catalog';
+import { CAMERA_VIEW_PRESETS } from '../render/SceneManager';
 
 export interface HudCallbacks {
   onModeChange: (mode: GameModeId) => void;
@@ -21,6 +22,7 @@ export interface HudCallbacks {
   onOpenProfile: () => void;
   onOpenGuide: () => void;
   onToggleControl: () => void;
+  onToggleCameraView: () => void;
   onOpenSettings: () => void;
   onPause: () => void;
   onRestart: () => void;
@@ -40,25 +42,15 @@ const SPIN_LABELS: Record<string, string> = {
 };
 
 const CONTROL_BADGES: Record<ControlMode, { chip: string; full: string; tip: string }> = {
-  touch: {
-    chip: '👆 触屏',
-    full: '👆 手机触屏划屏',
-    tip: '手指按住滑动控拍（悬浮防挡手）· 上划上旋 · 下切削球',
-  },
-  gyro: {
-    chip: '📱 陀螺',
-    full: '📱 陀螺仪挥拍',
-    tip: '握手机当球拍倾斜瞄准 · 向前挥动手机击球 · 点校准居中',
-  },
   camera: {
-    chip: '📷 体感',
-    full: '📷 摄像头AI体感',
-    tip: '挥手穿过发光球发球 · 对准绿色瞄准圈向上提拉弧圈',
+    chip: '☝️ 指尖体感',
+    full: '☝️ 摄像头指尖体感',
+    tip: '伸出食指即可控拍 · 食指向上一挑抛球 · 最高点绿环击球触发完美发球 · 按 V 切视角',
   },
   mouse: {
     chip: '🖱️ 鼠标',
-    full: '🖱️ 电脑鼠标操控',
-    tip: '鼠标移动控拍 · 左键上旋弧圈 · 右键/Shift下旋削球 · 滚轮调拍面',
+    full: '🖱️ 鼠标爽快操控',
+    tip: '发球：单击左键/空格抛球 → 移动或再点左键击球（最高点绿环完美加速）· 按 V 切视角',
   },
 };
 
@@ -81,6 +73,7 @@ export class HudManager {
 
   private modeButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('.mode-btn'));
   private btnToggleControl = document.getElementById('btn-toggle-control') as HTMLButtonElement;
+  private btnToggleView = document.getElementById('btn-toggle-view') as HTMLButtonElement;
   private boardMatch = document.getElementById('board-match')!;
   private boardArcade = document.getElementById('board-arcade')!;
   private boardPractice = document.getElementById('board-practice')!;
@@ -119,6 +112,7 @@ export class HudManager {
   private feverLabel = document.getElementById('fever-label')!;
   private feverPct = document.getElementById('fever-pct')!;
   private feverFill = document.getElementById('fever-fill')!;
+  private miniRadar = document.getElementById('mini-radar')!;
   private radarDots = document.getElementById('radar-dots')!;
 
   private servePromptWrap = document.getElementById('serve-prompt-wrap')!;
@@ -164,6 +158,7 @@ export class HudManager {
     }
 
     this.btnToggleControl.addEventListener('click', () => callbacks.onToggleControl());
+    this.btnToggleView.addEventListener('click', () => callbacks.onToggleCameraView());
     document.getElementById('btn-open-settings')?.addEventListener('click', () => callbacks.onOpenSettings());
     document.getElementById('btn-pause')?.addEventListener('click', () => callbacks.onPause());
     document.getElementById('btn-restart')?.addEventListener('click', () => callbacks.onRestart());
@@ -214,20 +209,19 @@ export class HudManager {
   }
 
   syncSettings(settings: GameSettings): void {
-    const meta = CONTROL_BADGES[settings.controlMode] ?? CONTROL_BADGES.touch;
+    const meta = CONTROL_BADGES[settings.controlMode] ?? CONTROL_BADGES.mouse;
+    const viewPreset = CAMERA_VIEW_PRESETS[settings.cameraView] ?? CAMERA_VIEW_PRESETS.standard;
     this.btnToggleControl.textContent = meta.chip;
+    this.btnToggleView.textContent = `🎥 ${viewPreset.label}`;
     this.btnLobbyControl.textContent = `操控：${meta.full}（点击切换）`;
     this.controlTip.textContent = meta.tip;
     this.quickAiDiff.value = settings.aiDifficulty;
 
+    this.miniRadar.classList.toggle('hidden', !settings.showMiniRadar);
     this.webcamPip.classList.toggle('hidden', !settings.showWebcamPip);
-    this.webcamPip.classList.toggle('non-camera-mobile', settings.controlMode !== 'camera');
     this.pipAltOverlay.classList.toggle('hidden', settings.controlMode === 'camera');
     this.pipAltTitle.textContent = meta.full;
-    this.btnQuickCal.classList.toggle(
-      'hidden',
-      settings.controlMode !== 'camera' && settings.controlMode !== 'gyro',
-    );
+    this.btnQuickCal.classList.toggle('hidden', settings.controlMode !== 'camera');
   }
 
   showCallout(event: CalloutEvent): void {

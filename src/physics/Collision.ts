@@ -120,16 +120,14 @@ export function resolveSurfaceImpact(
 }
 
 function getPlayerDepthMargin(assistLevel: AssistLevel): number {
-  if (assistLevel === 'casual') return 0.14;
-  if (assistLevel === 'standard') return 0.095;
-  return 0.018;
+  if (assistLevel === 'casual') return 0.175;
+  return 0.13;
 }
 
 /**
- * Aerodynamics-aware assistive steering for webcam & casual mouse play:
- * keeps the player's horizontal aim, swing power (flight speed), and real brush spin,
- * while preventing shots from blasting 1.5m past the baseline.
- * Hardcore `pro` mode uses 0% assist (100% raw rigid-body physics).
+ * Fun-first arcade steering:
+ * Eliminates frustrating friction/angle traps while keeping crisp directional aiming,
+ * swing-speed power scaling, and playful visual curve!
  */
 function applyPlayerAssist(
   ball: BallState,
@@ -138,19 +136,23 @@ function applyPlayerAssist(
   targets?: ArcadeTarget[],
   isFeverSmash = false,
 ): void {
-  const blend = isFeverSmash ? 0.96 : assistLevel === 'casual' ? 0.92 : assistLevel === 'standard' ? 0.80 : 0;
+  const blend = isFeverSmash ? 1.0 : assistLevel === 'casual' ? 0.98 : 0.92;
   if (blend <= 0) return;
 
-  const speed = vec3Len(ball.vel);
-  const aimZ = -0.82;
-  const roughTime = Math.abs((aimZ - ball.pos.z) / Math.max(3.5, Math.min(10.0, Math.abs(ball.vel.z))));
-  const naturalX = ball.pos.x + (ball.vel.x * 0.55 + paddleVel.x * 0.25) * roughTime;
-  const clampedTargetX = Math.max(-TABLE_HALF_WIDTH * 0.82, Math.min(TABLE_HALF_WIDTH * 0.82, naturalX));
+  // Keep spin playful & readable (never punishing)
+  ball.spin.x = Math.max(-95, Math.min(85, -paddleVel.y * 14));
+  ball.spin.y = Math.max(-105, Math.min(105, paddleVel.x * 16));
+  ball.spin.z = 0;
+
+  const swingPower = Math.hypot(paddleVel.x, paddleVel.y, Math.min(0, paddleVel.z));
+  const aimOffset = paddleVel.x * 0.16;
+  const naturalX = ball.pos.x * 0.45 + aimOffset;
+  const clampedTargetX = Math.max(-TABLE_HALF_WIDTH * 0.84, Math.min(TABLE_HALF_WIDTH * 0.84, naturalX));
 
   // Arcade target magnetism: gently guide shots aimed near a glowing target right through its center!
   if (targets && targets.length > 0) {
     let bestTarget: ArcadeTarget | null = null;
-    let bestDist = isFeverSmash ? 0.55 : 0.36;
+    let bestDist = isFeverSmash ? 0.58 : 0.42;
     for (const t of targets) {
       if (!t.alive) continue;
       const dist = Math.abs(t.pos.x - clampedTargetX);
@@ -165,7 +167,7 @@ function applyPlayerAssist(
       const dz = bestTarget.pos.z - ball.pos.z;
       const flightTime = Math.max(
         0.22,
-        Math.min(0.54, Math.hypot(dx, dz) / (isFeverSmash ? 8.8 : 6.2)),
+        Math.min(0.52, Math.hypot(dx, dz) / (isFeverSmash ? 9.0 : 6.6)),
       );
       const vx = dx / flightTime;
       const vz = dz / flightTime;
@@ -181,31 +183,45 @@ function applyPlayerAssist(
   }
 
   if (isFeverSmash) {
-    // Blazing deep corner smash!
     const cornerX =
       Math.abs(clampedTargetX) > 0.14
         ? Math.sign(clampedTargetX) * TABLE_HALF_WIDTH * 0.74
         : (paddleVel.x >= 0 ? 1 : -1) * TABLE_HALF_WIDTH * 0.68;
-    const feverZ = -1.04;
-    ball.spin.x = Math.min(ball.spin.x, -175);
+    const feverZ = -1.06;
+    ball.spin.x = -125;
     const horizDist = Math.hypot(cornerX - ball.pos.x, feverZ - ball.pos.z);
-    const flightTime = Math.max(0.28, Math.min(0.40, horizDist / 9.2));
-    ball.vel = solveShotVelocity(ball.pos, cornerX, feverZ, ball.spin, flightTime, 0.055);
+    const flightTime = Math.max(0.32, Math.min(0.45, horizDist / 8.2));
+    ball.vel = solveShotVelocity(ball.pos, cornerX, feverZ, ball.spin, flightTime, 0.068);
     return;
   }
 
-  // Map swing energy cleanly to realistic rally speeds (5.0 -> 9.8 m/s) so strong swings go faster & deeper
-  const powerRatio = Math.max(0, Math.min(1, (speed - 3.5) / 11.0));
-  const targetSpeed = 5.0 + powerRatio * 4.6;
-  const topspinPull = ball.spin.x < -12 ? -0.10 : ball.spin.x > 12 ? 0.08 : 0;
-  const targetZ = Math.max(
-    -TABLE_HALF_LENGTH + 0.18,
-    Math.min(-0.52, -0.68 - powerRatio * 0.44 + topspinPull),
-  );
+  // Relaxed, readable rally tempo + slight risk-reward excitement on wild max-power swings!
+  const powerRatio = Math.max(0, Math.min(1, (swingPower - 2.6) / 7.8));
+  const isWildMaxPower = powerRatio > 0.88 && assistLevel !== 'casual';
+  const targetSpeed = 4.4 + powerRatio * 3.5;
 
-  const horizDist = Math.hypot(clampedTargetX - ball.pos.x, targetZ - ball.pos.z);
-  const flightTime = Math.max(0.32, Math.min(0.68, horizDist / targetSpeed));
-  const idealVel = solveShotVelocity(ball.pos, clampedTargetX, targetZ, ball.spin, flightTime, 0.085);
+  let targetZ = Math.max(
+    -TABLE_HALF_LENGTH + 0.20,
+    Math.min(-0.52, -0.70 - powerRatio * 0.44),
+  );
+  let netClearance = 0.105;
+  let finalTargetX = clampedTargetX;
+
+  if (isWildMaxPower) {
+    // Small exciting chance (~12%) of thrilling net-cord clip, edge ball, or slightly long miss on full-force swings
+    const riskRoll = Math.random();
+    if (riskRoll < 0.07) {
+      targetZ = -TABLE_HALF_LENGTH - 0.12; // Slightly long out-of-bounds
+    } else if (riskRoll < 0.13) {
+      netClearance = 0.024; // Razor-close net cord skim!
+    } else if (riskRoll < 0.18) {
+      finalTargetX = Math.sign(clampedTargetX || 1) * (TABLE_HALF_WIDTH - 0.012); // Exciting sideline edge!
+    }
+  }
+
+  const horizDist = Math.hypot(finalTargetX - ball.pos.x, targetZ - ball.pos.z);
+  const flightTime = Math.max(0.38, Math.min(0.76, horizDist / targetSpeed));
+  const idealVel = solveShotVelocity(ball.pos, finalTargetX, targetZ, ball.spin, flightTime, netClearance);
 
   ball.vel.x = ball.vel.x * (1 - blend) + idealVel.x * blend;
   ball.vel.y = ball.vel.y * (1 - blend) + idealVel.y * blend;
@@ -221,6 +237,7 @@ export interface CollisionStepContext {
   assistLevel: AssistLevel;
   targets?: ArcadeTarget[];
   feverReady?: boolean;
+  ignorePlayerPaddle?: boolean;
   subDt: number;
 }
 
@@ -243,6 +260,7 @@ export function stepCollisions(ctx: CollisionStepContext): CollisionStepResult {
 
   // 1. Moving Oriented Paddle Disks (Swept-CCD)
   for (const paddle of paddles) {
+    if (paddle.owner === 'player' && ctx.ignorePlayerPaddle) continue;
     if (paddleCooldowns[paddle.owner] > 0) continue;
 
     const depthMargin = paddle.owner === 'player' ? getPlayerDepthMargin(assistLevel) : 0.008;
@@ -283,11 +301,9 @@ export function stepCollisions(ctx: CollisionStepContext): CollisionStepResult {
       BALL_RADIUS *
         (paddle.owner === 'player'
           ? assistLevel === 'casual'
-            ? 2.6
-            : assistLevel === 'standard'
-              ? 1.9
-              : 1.15
-          : 1.35);
+            ? 3.1
+            : 2.4
+          : 1.4);
     if (radialDist > effectiveRadius) continue;
 
     // Choose the face normal pointing toward the incoming ball (relative to paddle)
@@ -350,9 +366,9 @@ export function stepCollisions(ctx: CollisionStepContext): CollisionStepResult {
       ball.pos.z += faceNormal.z * push;
     }
 
-    // Subtle webcam assist for player + Fever Smash overdrive
+    // Fun-first arcade steering for player + Fever Smash overdrive
     const triggerFever = Boolean(ctx.feverReady && paddle.owner === 'player');
-    if (paddle.owner === 'player' && (assistLevel !== 'pro' || triggerFever)) {
+    if (paddle.owner === 'player') {
       applyPlayerAssist(ball, effPadVel, assistLevel, targets, triggerFever);
     }
 
@@ -360,6 +376,9 @@ export function stepCollisions(ctx: CollisionStepContext): CollisionStepResult {
     ball.lastHitBy = paddle.owner;
     ball.hitNet = false;
     ball.isFeverShot = triggerFever;
+    if (paddle.owner === 'ai') {
+      ball.isPerfectServe = false;
+    }
 
     events.push({
       type: 'paddle',

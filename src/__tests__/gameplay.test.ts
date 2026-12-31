@@ -249,39 +249,68 @@ describe('End-to-end 480Hz Gameplay Simulations', () => {
     expect(totalHits).toBeGreaterThanOrEqual(5);
   });
 
-  it('webcam direct swing-through serve launches cleanly over net onto AI half', () => {
+  it('2-step finger toss-then-hit serve launches cleanly over net onto AI half', () => {
     const match = new MatchMode();
     const ball = createBallState();
     const controller = new PaddleController();
 
-    // Advance past 0.35s grace period
-    for (let i = 0; i < 25; i++) {
-      match.tick(1 / 60, ball);
-    }
+    match.tick(1 / 60, ball, 0);
     expect(match.phase).toBe('SERVE_READY');
     expect(ball.pos.x).toBe(0);
 
-    // Simulate webcam hand swinging from slightly left of ball across the glowing ball
+    // Step 1: Finger upward flick triggers ball toss into SERVE_TOSS
+    const flickFrame: HandFrame = {
+      detected: true,
+      mirroredX: 0.5,
+      y: 0.45,
+      palmScale: 0.14,
+      palmNormal: { x: 0, y: 0.08, z: -1 },
+      tossGesture: true,
+      timestampSec: 0.03,
+    };
+    const { paddle: tossPad, tossTriggered } = controller.update(
+      0.03,
+      1 / 30,
+      'camera',
+      'right',
+      1.0,
+      flickFrame,
+      { assistLevel: 'casual' },
+    );
+    expect(tossTriggered).toBe(true);
+    expect(match.triggerPlayerToss(ball, tossPad.pos.x, tossPad.pos.z)).toBe(true);
+    expect(match.phase).toBe('SERVE_TOSS');
+    expect(match.isTossStrikeWindowOpen()).toBe(false);
+
+    // Step 2: Let the tossed ball rise cleanly into the strike window (> 0.15s)
+    for (let i = 0; i < 12; i++) {
+      match.tick(1 / 60, ball, tossPad.pos.x);
+      integrateBallRK4(ball.pos, ball.vel, ball.spin, 1 / 60);
+    }
+    expect(match.isTossStrikeWindowOpen()).toBe(true);
+
+    // Step 3: Sweep fingertip across the airborne ball to serve cleanly over the net!
     let served = false;
-    for (let i = 0; i < 20; i++) {
-      const t = i / 30;
+    for (let i = 0; i < 15; i++) {
+      const t = 0.25 + i / 30;
       const frame: HandFrame = {
         detected: true,
-        mirroredX: 0.43 + i * 0.012,
-        y: 0.56 - i * 0.005,
-        palmScale: 0.175,
+        mirroredX: 0.46 + i * 0.015,
+        y: 0.44 - i * 0.008,
+        palmScale: 0.14,
         palmNormal: { x: 0, y: 0.08, z: -1 },
         tossGesture: false,
         timestampSec: t,
       };
       const { paddle } = controller.update(t, 1 / 30, 'camera', 'right', 1.0, frame, {
-        assistLevel: 'standard',
+        assistLevel: 'casual',
       });
-      const res = match.tryDirectSwingServe(ball, paddle, 'standard');
+      const res = match.tryHitTossedServe(ball, paddle, 'casual');
       if (res.served) {
         served = true;
         break;
       }
+      integrateBallRK4(ball.pos, ball.vel, ball.spin, 1 / 30);
     }
 
     expect(served).toBe(true);
@@ -335,7 +364,7 @@ describe('End-to-end 480Hz Gameplay Simulations', () => {
     expect(posAfterDrop).toBeGreaterThan(posBeforeDrop + 0.02);
   });
 
-  it('maps seated laptop desk-height hand (y=0.65) into comfortable hitting band without calibration', () => {
+  it('maps natural fingertip height (y=0.55) into comfortable hitting band without calibration', () => {
     const controller = new PaddleController();
     let lastY = 0;
     for (let i = 0; i < 15; i++) {
@@ -349,18 +378,18 @@ describe('End-to-end 480Hz Gameplay Simulations', () => {
         {
           detected: true,
           mirroredX: 0.5,
-          y: 0.65,
-          palmScale: 0.175,
+          y: 0.55,
+          palmScale: 0.14,
           palmNormal: { x: 0, y: 0.08, z: -1 },
           tossGesture: false,
           timestampSec: t,
         },
-        { assistLevel: 'standard' },
+        { assistLevel: 'casual' },
       );
       lastY = paddle.pos.y;
     }
     expect(lastY).toBeGreaterThanOrEqual(0.90);
-    expect(lastY).toBeLessThanOrEqual(1.10);
+    expect(lastY).toBeLessThanOrEqual(1.12);
   });
 
   it('arcade target magnetism cleanly shatters a target when shot is aimed nearby', () => {

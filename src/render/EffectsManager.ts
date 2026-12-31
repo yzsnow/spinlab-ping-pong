@@ -16,7 +16,7 @@ interface Ripple {
   active: boolean;
 }
 
-const MAX_PARTICLES = 64;
+const MAX_PARTICLES = 140;
 const MAX_RIPPLES = 8;
 
 export class EffectsManager {
@@ -85,6 +85,38 @@ export class EffectsManager {
         Math.sin(phi) * Math.cos(theta) * sp,
         Math.abs(Math.cos(phi)) * sp * 0.8 + 0.5,
         Math.sin(phi) * Math.sin(theta) * sp,
+      );
+
+      spawned++;
+      if (spawned >= count) break;
+    }
+  }
+
+  /**
+   * Emits a continuous glowing ember / lightning spark along a skill ball's trajectory.
+   */
+  spawnTrailSpark(pos: Vec3, colorHex: string, secondaryHex?: string, count = 2): void {
+    let spawned = 0;
+    for (const p of this.particles) {
+      if (p.active) continue;
+      p.active = true;
+      p.life = 0;
+      p.maxLife = 0.22 + Math.random() * 0.18;
+      p.mesh.position.set(
+        pos.x + (Math.random() - 0.5) * 0.032,
+        pos.y + (Math.random() - 0.5) * 0.032,
+        pos.z + (Math.random() - 0.5) * 0.032,
+      );
+      p.mesh.scale.setScalar(0.65 + Math.random() * 1.15);
+      const mat = p.mesh.material as THREE.MeshBasicMaterial;
+      mat.color.set(secondaryHex && Math.random() > 0.5 ? secondaryHex : colorHex);
+      mat.opacity = 0.95;
+      p.mesh.visible = true;
+
+      p.vel.set(
+        (Math.random() - 0.5) * 1.4,
+        0.35 + Math.random() * 0.95,
+        (Math.random() - 0.5) * 1.4,
       );
 
       spawned++;

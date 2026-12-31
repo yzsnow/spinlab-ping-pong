@@ -1,6 +1,7 @@
 import { defineConfig } from 'vite';
 
 export default defineConfig({
+  base: './',
   server: {
     port: 5173,
     host: true,
@@ -15,9 +16,6 @@ export default defineConfig({
           }
           if (id.includes('node_modules/@mediapipe')) {
             return 'vendor-mediapipe';
-          }
-          if (id.includes('node_modules/@capacitor')) {
-            return 'vendor-capacitor';
           }
         },
       },

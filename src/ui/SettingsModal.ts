@@ -1,4 +1,4 @@
-import type { GameSettings } from '../types';
+import type { CameraViewId, GameSettings } from '../types';
 
 export interface SettingsCallbacks {
   onChange: (patch: Partial<GameSettings>) => void;
@@ -27,6 +27,7 @@ export function attachDialogLightDismissFallback(dialog: HTMLDialogElement): voi
 export class SettingsModal {
   private dialog: HTMLDialogElement;
   private optControlMode: HTMLSelectElement;
+  private optCameraView: HTMLSelectElement;
   private optHandedness: HTMLSelectElement;
   private optAssist: HTMLSelectElement;
   private optSensitivity: HTMLInputElement;
@@ -36,9 +37,10 @@ export class SettingsModal {
   private optVolume: HTMLInputElement;
   private lblVolume: HTMLElement;
   private optFever: HTMLInputElement;
-  private optHaptics: HTMLInputElement;
   private optLandingHint: HTMLInputElement;
-  private optSimplifiedServe: HTMLInputElement;
+  private optStrikeReticle: HTMLInputElement;
+  private optMiniRadar: HTMLInputElement;
+  private optVerticalMagnet: HTMLInputElement;
   private optCrowd: HTMLInputElement;
   private optPip: HTMLInputElement;
   private optMuted: HTMLInputElement;
@@ -46,6 +48,7 @@ export class SettingsModal {
   constructor(callbacks: SettingsCallbacks) {
     this.dialog = document.getElementById('settings-dialog') as HTMLDialogElement;
     this.optControlMode = document.getElementById('opt-control-mode') as HTMLSelectElement;
+    this.optCameraView = document.getElementById('opt-camera-view') as HTMLSelectElement;
     this.optHandedness = document.getElementById('opt-handedness') as HTMLSelectElement;
     this.optAssist = document.getElementById('opt-assist') as HTMLSelectElement;
     this.optSensitivity = document.getElementById('opt-sensitivity') as HTMLInputElement;
@@ -55,9 +58,10 @@ export class SettingsModal {
     this.optVolume = document.getElementById('opt-volume') as HTMLInputElement;
     this.lblVolume = document.getElementById('lbl-volume')!;
     this.optFever = document.getElementById('opt-fever') as HTMLInputElement;
-    this.optHaptics = document.getElementById('opt-haptics') as HTMLInputElement;
     this.optLandingHint = document.getElementById('opt-landing-hint') as HTMLInputElement;
-    this.optSimplifiedServe = document.getElementById('opt-simplified-serve') as HTMLInputElement;
+    this.optStrikeReticle = document.getElementById('opt-strike-reticle') as HTMLInputElement;
+    this.optMiniRadar = document.getElementById('opt-mini-radar') as HTMLInputElement;
+    this.optVerticalMagnet = document.getElementById('opt-vertical-magnet') as HTMLInputElement;
     this.optCrowd = document.getElementById('opt-crowd') as HTMLInputElement;
     this.optPip = document.getElementById('opt-pip') as HTMLInputElement;
     this.optMuted = document.getElementById('opt-muted') as HTMLInputElement;
@@ -66,6 +70,9 @@ export class SettingsModal {
 
     this.optControlMode.addEventListener('change', () => {
       callbacks.onChange({ controlMode: this.optControlMode.value as GameSettings['controlMode'] });
+    });
+    this.optCameraView.addEventListener('change', () => {
+      callbacks.onChange({ cameraView: this.optCameraView.value as CameraViewId });
     });
     this.optHandedness.addEventListener('change', () => {
       callbacks.onChange({ handedness: this.optHandedness.value as GameSettings['handedness'] });
@@ -91,14 +98,17 @@ export class SettingsModal {
     this.optFever.addEventListener('change', () => {
       callbacks.onChange({ feverEnabled: this.optFever.checked });
     });
-    this.optHaptics.addEventListener('change', () => {
-      callbacks.onChange({ hapticsEnabled: this.optHaptics.checked });
-    });
     this.optLandingHint.addEventListener('change', () => {
       callbacks.onChange({ showLandingHint: this.optLandingHint.checked });
     });
-    this.optSimplifiedServe.addEventListener('change', () => {
-      callbacks.onChange({ simplifiedServe: this.optSimplifiedServe.checked });
+    this.optStrikeReticle.addEventListener('change', () => {
+      callbacks.onChange({ showStrikeReticle: this.optStrikeReticle.checked });
+    });
+    this.optMiniRadar.addEventListener('change', () => {
+      callbacks.onChange({ showMiniRadar: this.optMiniRadar.checked });
+    });
+    this.optVerticalMagnet.addEventListener('change', () => {
+      callbacks.onChange({ verticalMagnet: this.optVerticalMagnet.checked });
     });
     this.optCrowd.addEventListener('change', () => {
       callbacks.onChange({ crowdAudioEnabled: this.optCrowd.checked });
@@ -124,8 +134,9 @@ export class SettingsModal {
 
   sync(settings: GameSettings): void {
     this.optControlMode.value = settings.controlMode;
+    this.optCameraView.value = settings.cameraView;
     this.optHandedness.value = settings.handedness;
-    this.optAssist.value = settings.assistLevel;
+    this.optAssist.value = settings.assistLevel === 'pro' ? 'standard' : settings.assistLevel;
     this.optSensitivity.value = String(settings.sensitivity);
     this.lblSensitivity.textContent = `${settings.sensitivity.toFixed(2)}×`;
     this.optOpacity.value = String(settings.paddleOpacity);
@@ -133,9 +144,10 @@ export class SettingsModal {
     this.optVolume.value = String(settings.masterVolume);
     this.lblVolume.textContent = `${Math.round(settings.masterVolume * 100)}%`;
     this.optFever.checked = settings.feverEnabled;
-    this.optHaptics.checked = settings.hapticsEnabled;
     this.optLandingHint.checked = settings.showLandingHint;
-    this.optSimplifiedServe.checked = settings.simplifiedServe;
+    this.optStrikeReticle.checked = settings.showStrikeReticle;
+    this.optMiniRadar.checked = settings.showMiniRadar;
+    this.optVerticalMagnet.checked = settings.verticalMagnet;
     this.optCrowd.checked = settings.crowdAudioEnabled;
     this.optPip.checked = settings.showWebcamPip;
     this.optMuted.checked = settings.muted;

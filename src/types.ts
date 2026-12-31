@@ -5,7 +5,8 @@ export interface Vec3 {
 }
 
 export type GameModeId = 'tour' | 'match' | 'arcade' | 'practice';
-export type ControlMode = 'touch' | 'gyro' | 'camera' | 'mouse';
+export type ControlMode = 'mouse' | 'camera';
+export type CameraViewId = 'standard' | 'low' | 'high' | 'broadcast';
 export type AssistLevel = 'casual' | 'standard' | 'pro';
 export type AIDifficulty = 'rookie' | 'club' | 'pro' | 'legend';
 export type AISpinStyle = 'balanced' | 'chopper' | 'sidespin' | 'fast_drive' | 'loop_king';
@@ -80,6 +81,7 @@ export interface BallState {
   hitNet: boolean;
   isServeBall: boolean;
   isFeverShot?: boolean;
+  isPerfectServe?: boolean;
 }
 
 export interface PaddleState {
@@ -138,43 +140,42 @@ export interface ShotTelemetry {
 
 export interface GameSettings {
   controlMode: ControlMode;
+  cameraView: CameraViewId;
   handedness: Handedness;
   assistLevel: AssistLevel;
   aiDifficulty: AIDifficulty;
   sensitivity: number;
   showLandingHint: boolean;
+  showStrikeReticle: boolean;
+  showMiniRadar: boolean;
+  verticalMagnet: boolean;
   paddleOpacity: number;
   showWebcamPip: boolean;
   masterVolume: number;
   muted: boolean;
-  simplifiedServe: boolean;
-  hapticsEnabled: boolean;
   feverEnabled: boolean;
   crowdAudioEnabled: boolean;
 }
 
 export function detectDefaultControlMode(): ControlMode {
-  if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
-    if (window.matchMedia('(pointer: coarse)').matches) {
-      return 'touch';
-    }
-  }
-  return 'camera';
+  return 'mouse';
 }
 
 export const DEFAULT_SETTINGS: GameSettings = {
-  controlMode: detectDefaultControlMode(),
+  controlMode: 'mouse',
+  cameraView: 'standard',
   handedness: 'right',
-  assistLevel: 'standard',
+  assistLevel: 'casual',
   aiDifficulty: 'club',
   sensitivity: 1.0,
   showLandingHint: true,
+  showStrikeReticle: true,
+  showMiniRadar: true,
+  verticalMagnet: true,
   paddleOpacity: 0.72,
   showWebcamPip: true,
   masterVolume: 0.75,
   muted: false,
-  simplifiedServe: true,
-  hapticsEnabled: true,
   feverEnabled: true,
   crowdAudioEnabled: true,
 };
@@ -233,7 +234,7 @@ export interface ArcadeSnapshot {
 }
 
 export interface TrackingStatus {
-  state: 'idle' | 'loading' | 'tracking' | 'lost' | 'error' | 'mouse' | 'touch' | 'gyro';
+  state: 'idle' | 'loading' | 'tracking' | 'lost' | 'error' | 'mouse';
   label: string;
   error?: string;
 }

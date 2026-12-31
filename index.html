@@ -7,14 +7,9 @@
       content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
     />
     <meta name="theme-color" content="#0a1220" />
-    <meta name="description" content="SpinLab 乒乓球 · 480Hz真实物理引擎、摄像头AI体感、手机触屏搓旋与陀螺仪挥拍的3D乒乓球游戏" />
-    <meta name="apple-mobile-web-app-capable" content="yes" />
-    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-    <meta name="apple-mobile-web-app-title" content="SpinLab乒乓" />
-    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
-    <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
-    <link rel="manifest" href="/manifest.webmanifest" />
-    <title>SpinLab 乒乓球 · 3D 体感真实物理竞技</title>
+    <meta name="description" content="SpinLab 乒乓球 · Windows 独立桌面版 3D 趣味指尖体感与鼠标爽快乒乓球游戏" />
+    <link rel="icon" href="./favicon.svg" type="image/svg+xml" />
+    <title>SpinLab乒乓</title>
   </head>
   <body>
     <div id="app">
@@ -25,13 +20,13 @@
         <div class="lobby-shell">
           <header class="lobby-topbar glass-card">
             <div class="lobby-brand">
-              <img src="/favicon.svg" alt="" class="lobby-logo" width="36" height="36" />
+              <img src="./favicon.svg" alt="" class="lobby-logo" width="36" height="36" />
               <div>
                 <div class="lobby-title-row">
                   <span class="lobby-brand-name">SpinLab 乒乓</span>
-                  <span class="pro-badge">480Hz 物理</span>
+                  <span class="pro-badge">爽快趣味版</span>
                 </div>
-                <div class="lobby-sub">体感 · 触屏搓旋 · 陀螺仪挥拍</div>
+                <div class="lobby-sub">指尖体感 · 抛球发球 · 畅快爆冲</div>
               </div>
             </div>
 
@@ -63,10 +58,10 @@
             <article class="mode-card" id="card-play-match">
               <div class="card-head">
                 <span class="mode-icon">⚡</span>
-                <span class="mode-badge">ITTF 规则</span>
+                <span class="mode-badge">经典对决</span>
               </div>
               <h2>11 分快战</h2>
-              <p>四档拟真 AI 自由切磋，支持两球轮发、Deuce、擦网擦边与烈焰爆冲。</p>
+              <p>四档 AI 随时开打，左键抛球再挥拍发球，轻松拉出畅快多拍与烈焰爆冲！</p>
               <div class="card-actions">
                 <button type="button" id="btn-start-match" class="cta-btn cyan-cta">开始对战 ▶</button>
               </div>
@@ -101,14 +96,14 @@
             <div class="lobby-nav-btns">
               <button type="button" id="btn-open-armory" class="nav-pill-btn">🏓 球拍与球台工坊</button>
               <button type="button" id="btn-open-profile" class="nav-pill-btn">🎖️ 生涯与成就</button>
-              <button type="button" id="btn-open-guide" class="nav-pill-btn">📱 玩法与手机安装</button>
+              <button type="button" id="btn-open-guide" class="nav-pill-btn">🎮 玩法指南</button>
               <button type="button" id="btn-lobby-settings" class="nav-pill-btn">⚙️ 设置</button>
             </div>
             <div class="lobby-meta-row">
               <button type="button" id="btn-lobby-control" class="control-indicator-btn">
-                操控：📷 摄像头体感（点击切换）
+                操控：🖱️ 鼠标爽快操控（点击切换指尖体感）
               </button>
-              <a href="/privacy-policy.html" target="_blank" rel="noopener" class="privacy-link">
+              <a href="./privacy-policy.html" target="_blank" rel="noopener" class="privacy-link">
                 隐私政策 · 本地离线AI零上传
               </a>
             </div>
@@ -130,10 +125,13 @@
             <button type="button" class="mode-btn" data-mode="practice">发球机</button>
           </nav>
           <div class="divider" aria-hidden="true"></div>
-          <button type="button" id="btn-toggle-control" class="chip-btn" title="切换操控方式">
-            📷 体感
+          <button type="button" id="btn-toggle-control" class="chip-btn" title="切换操控方式（鼠标 / 指尖体感）">
+            🖱️ 鼠标
           </button>
-          <button type="button" id="btn-open-settings" class="chip-btn" title="设置与校准" aria-label="设置与校准">
+          <button type="button" id="btn-toggle-view" class="chip-btn" title="切换对局视角（快捷键 V）">
+            🎥 标准后视
+          </button>
+          <button type="button" id="btn-open-settings" class="chip-btn" title="设置与辅助开关" aria-label="设置与辅助开关">
             ⚙️
           </button>
         </header>
@@ -305,8 +303,8 @@
           <div id="pip-body" class="pip-body">
             <canvas id="pip-canvas" width="240" height="180"></canvas>
             <div id="pip-alt-overlay" class="pip-mouse-overlay hidden">
-              <span id="pip-alt-title">👆 触屏划屏模式</span>
-              <small id="pip-alt-sub">点顶部操控按钮可切换体感/陀螺仪</small>
+              <span id="pip-alt-title">🖱️ 鼠标爽快操控</span>
+              <small id="pip-alt-sub">点顶部按钮可随时切换指尖体感</small>
             </div>
             <button type="button" id="btn-quick-cal" class="pip-cal-btn">🎯 校准</button>
           </div>
@@ -325,7 +323,7 @@
         <div class="cal-ring">
           <span id="cal-num">3</span>
         </div>
-        <div class="cal-text">保持自然持拍姿势对准画面中央</div>
+        <div class="cal-text">伸出食指自然对准画面中央</div>
       </div>
 
       <!-- ==================== NATIVE <dialog> MODALS ==================== -->
@@ -340,12 +338,20 @@
 
           <div class="settings-grid">
             <div class="setting-item">
-              <label for="opt-control-mode">操控方式（电脑/手机全兼容）</label>
+              <label for="opt-control-mode">操控方式</label>
               <select id="opt-control-mode" class="panel-select">
-                <option value="touch">👆 手机触屏划屏（防挡手+搓旋）</option>
-                <option value="gyro">📱 手机陀螺仪挥拍（握手机当球拍）</option>
-                <option value="camera">📷 摄像头 AI 徒手体感</option>
-                <option value="mouse">🖱️ 电脑鼠标精准操控</option>
+                <option value="mouse">🖱️ 鼠标爽快操控（默认推荐）</option>
+                <option value="camera">☝️ 摄像头 AI 指尖体感</option>
+              </select>
+            </div>
+
+            <div class="setting-item">
+              <label for="opt-camera-view">对局视角（快捷键 V 随时切换）</label>
+              <select id="opt-camera-view" class="panel-select">
+                <option value="standard">🎥 标准后视（经典均衡）</option>
+                <option value="low">🔥 低机位沉浸（临场感最强）</option>
+                <option value="high">🦅 高空俯视（落点最清晰）</option>
+                <option value="broadcast">📺 侧斜转播（电视转播视角）</option>
               </select>
             </div>
 
@@ -358,11 +364,10 @@
             </div>
 
             <div class="setting-item">
-              <label for="opt-assist">物理辅助档位</label>
+              <label for="opt-assist">手感模式</label>
               <select id="opt-assist" class="panel-select">
-                <option value="casual">轻松休闲（强容错爽快对拉）</option>
-                <option value="standard">标准辅助（推荐真实手感）</option>
-                <option value="pro">硬核拟真（100%纯物理零辅助）</option>
+                <option value="casual">轻松爽玩（超大甜区 · 稳稳连拍）</option>
+                <option value="standard">竞技畅爽（极限爆冲带小概率擦网/出界刺激感）</option>
               </select>
             </div>
 
@@ -383,22 +388,27 @@
 
             <label class="toggle-item">
               <input type="checkbox" id="opt-fever" checked />
-              <span>启用「烈焰爆冲」必杀能量槽</span>
-            </label>
-
-            <label class="toggle-item">
-              <input type="checkbox" id="opt-haptics" checked />
-              <span>手机触感震动反馈</span>
+              <span>启用「烈焰爆冲」必杀能量与火焰拖尾</span>
             </label>
 
             <label class="toggle-item">
               <input type="checkbox" id="opt-landing-hint" checked />
-              <span>显示落点光环与3D收缩瞄准圈</span>
+              <span>辅助：显示桌面落点光环</span>
             </label>
 
             <label class="toggle-item">
-              <input type="checkbox" id="opt-simplified-serve" checked />
-              <span>简化发球（直接挥拍过网发球）</span>
+              <input type="checkbox" id="opt-strike-reticle" checked />
+              <span>辅助：显示 3D 击球瞄准圈</span>
+            </label>
+
+            <label class="toggle-item">
+              <input type="checkbox" id="opt-mini-radar" checked />
+              <span>辅助：显示左下角桌面落点雷达</span>
+            </label>
+
+            <label class="toggle-item">
+              <input type="checkbox" id="opt-vertical-magnet" checked />
+              <span>辅助：击球高度自动微调吸附</span>
             </label>
 
             <label class="toggle-item">
@@ -408,7 +418,7 @@
 
             <label class="toggle-item">
               <input type="checkbox" id="opt-pip" checked />
-              <span>显示体感画中画状态窗</span>
+              <span>显示右上/右下体感画中画窗口</span>
             </label>
 
             <label class="toggle-item">
@@ -418,7 +428,7 @@
           </div>
 
           <div class="settings-footer">
-            <button type="button" id="btn-dialog-calibrate" class="chip-btn primary-chip">🎯 校准摄像头手势 / 陀螺仪</button>
+            <button type="button" id="btn-dialog-calibrate" class="chip-btn primary-chip">🎯 校准指尖位置</button>
             <button type="submit" value="done" class="chip-btn">完成</button>
           </div>
         </form>
@@ -470,32 +480,32 @@
       <dialog id="guide-dialog" closedby="any" aria-labelledby="guide-title">
         <form method="dialog" class="modal-shell">
           <div class="settings-header">
-            <h1 id="guide-title">📱 玩法教学与手机 App 畅玩指南</h1>
+            <h1 id="guide-title">🎮 玩法教学指南</h1>
             <button type="submit" value="close" class="icon-close-btn" aria-label="关闭指南" autofocus>✕</button>
           </div>
           <div class="guide-cards">
             <div class="guide-card">
-              <h3>👆 手机触屏划屏（推荐单手竖屏/横屏）</h3>
-              <p>手指按住屏幕任意位置滑动即可控拍（球拍自动悬浮在手指上方 52px 不挡视线）。<strong>向上快划 = 上旋弧圈</strong>，<strong>向下快切 = 强下旋削球</strong>，<strong>左右斜拉 = 侧旋大角</strong>！</p>
+              <h3>🖱️ 鼠标爽快操控（Windows 桌面默认）</h3>
+              <p><strong>发球两步走</strong>：先<strong>单击左键（或按空格）将球抛起</strong>，球跃至最高点光环变绿时移动鼠标挥拍或再点左键，即可触发<strong>⚡ 完美加速发球</strong>！对拉时按住左键可打出强力快球。</p>
             </div>
             <div class="guide-card">
-              <h3>📱 手机陀螺仪挥拍（真球拍体感）</h3>
-              <p>在设置中切换为「陀螺仪挥拍」，像握真球拍一样握住手机：手腕左右倾斜对准来球，向前挥动手机即刻击球并伴随震动反馈！随时点「校准」重置中心角度。</p>
+              <h3>☝️ 摄像头 AI 指尖体感（高速灵敏）</h3>
+              <p>无需举起整只手掌，只需<strong>伸出食指</strong>即可快速操控球拍！发球时<strong>食指向上一挑</strong>即可抛球，再顺势挥动指尖击球过网。100% 本地离线运算，零隐私上传。</p>
             </div>
             <div class="guide-card">
-              <h3>📷 摄像头 AI 徒手体感（电脑 &amp; 手机前摄）</h3>
-              <p>将手机立于桌面或坐在电脑前，开启「摄像头体感」：挥手穿过金色发光球直接发球；来球时将球拍对准 <strong>3D 收缩瞄准圈（变绿即锁住）</strong> 向上提拉即可轰出弧圈球！</p>
+              <h3>🎥 多视角与辅助自定义</h3>
+              <p>对局中随时按 <strong>V 键</strong>（或点击顶部视角按钮）在标准后视、低机位沉浸、高空俯视与侧斜转播间平滑切换；按 <strong>F11</strong> 切换全屏；桌面落点光环、3D 瞄准圈、落点雷达与高度辅助均可在设置中单独开关。</p>
             </div>
             <div class="guide-card highlight-guide">
-              <h3>📲 如何安装到手机桌面 / 编译原生 App</h3>
+              <h3>🔥 爽快趣味与技能特效</h3>
               <ul>
-                <li><strong>一键安装离线 App (iOS / Android PWA)</strong>：手机与电脑连同一 Wi-Fi，用手机浏览器打开本页面（如需局域网测试摄像头/陀螺仪请运行 <code>pnpm dev:https</code>），在 Android Chrome 点击<strong>「安装应用」</strong>或在 iOS Safari 点击<strong>「分享 → 添加到主屏幕」</strong>，即可全屏无地址栏离线畅玩！</li>
-                <li><strong>原生 Android APK / iOS App</strong>：工程已内置完整 Capacitor 原生工程（<code>android/</code> 与 <code>ios/</code>），支持一键打包上架 Google Play 与 App Store。</li>
+                <li><strong>爽快又不失刺激</strong>：告别刁钻的仿真摩擦与角度门槛，极限大力挥拍时仍保留小概率擦网、擦边与出界刺激感！</li>
+                <li><strong>技能球炫酷拖尾</strong>：完美发球自带青金电弧光带，能量满格的「烈焰爆冲」轰出金色火焰光带与粒子火花！</li>
               </ul>
             </div>
           </div>
           <div class="settings-footer">
-            <a href="/privacy-policy.html" target="_blank" rel="noopener" class="privacy-link">查看隐私政策</a>
+            <a href="./privacy-policy.html" target="_blank" rel="noopener" class="privacy-link">查看隐私政策</a>
             <button type="submit" value="ok" class="chip-btn primary-chip">开始打球！</button>
           </div>
         </form>

@@ -9,7 +9,7 @@ import {
 } from '../physics/constants';
 import type { PredictedIntercept, PredictedLanding } from '../physics/TrajectoryPredictor';
 
-const TRAIL_LEN = 26;
+const TRAIL_LEN = 30;
 
 const SPIN_COLORS: Record<SpinType, THREE.Color> = {
   flat: new THREE.Color('#f8fafc'),
@@ -17,25 +17,43 @@ const SPIN_COLORS: Record<SpinType, THREE.Color> = {
   backspin: new THREE.Color('#38bdf8'),
   sidespin: new THREE.Color('#c084fc'),
 };
-const FEVER_COLOR = new THREE.Color('#fbbf24');
+const FEVER_CORE_COLOR = new THREE.Color('#fde047');
+const FEVER_OUTER_COLOR = new THREE.Color('#ff5a00');
+const PERFECT_SERVE_COLOR = new THREE.Color('#38bdf8');
+const PERFECT_SERVE_GOLD = new THREE.Color('#fef08a');
+
+interface TrailSample {
+  x: number;
+  y: number;
+  z: number;
+  width: number;
+  color: THREE.Color;
+}
 
 export class BallVisuals {
   public readonly mesh: THREE.Mesh;
+  private auraMesh: THREE.Mesh;
+  private auraRing: THREE.Mesh;
   private shadowMesh: THREE.Mesh;
   private landingRing: THREE.Mesh;
   private serveHalo: THREE.Mesh;
   private reticleGroup: THREE.Group;
   private reticleInner: THREE.Mesh;
   private reticleOuter: THREE.Mesh;
-  private trailLine: THREE.Line;
-  private trailPositions: Float32Array;
-  private trailColors: Float32Array;
-  private history: Array<{ x: number; y: number; z: number; color: THREE.Color }> = [];
+
+  // Dual-plane volumetric 3D ribbon trail (thick, glowing, never restricted to 1px!)
+  private ribbonHMesh: THREE.Mesh;
+  private ribbonVMesh: THREE.Mesh;
+  private ribbonHPos: Float32Array;
+  private ribbonVPos: Float32Array;
+  private ribbonColors: Float32Array;
+  private history: TrailSample[] = [];
+
   private tmpQuat = new THREE.Quaternion();
   private tmpAxis = new THREE.Vector3();
 
   constructor(scene: THREE.Scene) {
-    // High-contrast 3-star ball texture so real physical spin is immediately visible
+    // High-contrast 3-star ball texture so ball rotation is crisp & visible
     const c = document.createElement('canvas');
     c.width = 256;
     c.height = 128;
@@ -43,11 +61,9 @@ export class BallVisuals {
     ctx.fillStyle = '#fff9ee';
     ctx.fillRect(0, 0, 256, 128);
 
-    // Equator tournament accent stripe
     ctx.fillStyle = '#f97316';
     ctx.fillRect(0, 58, 256, 12);
 
-    // Two dark emblem patches (clear rotation tracking cues)
     ctx.fillStyle = '#0f172a';
     ctx.font = 'bold 24px sans-serif';
     ctx.textAlign = 'center';
@@ -69,7 +85,34 @@ export class BallVisuals {
     this.mesh.castShadow = true;
     scene.add(this.mesh);
 
-    // Projected drop shadow on table (crucial for 3D depth perception!)
+    // Skill-ball glowing plasma aura + spinning halo ring (Fever Smash / Perfect Serve!)
+    this.auraMesh = new THREE.Mesh(
+      new THREE.SphereGeometry(BALL_RADIUS * 1.85, 18, 14),
+      new THREE.MeshBasicMaterial({
+        color: '#ff7b00',
+        transparent: true,
+        opacity: 0.42,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      }),
+    );
+    this.auraMesh.visible = false;
+    scene.add(this.auraMesh);
+
+    this.auraRing = new THREE.Mesh(
+      new THREE.TorusGeometry(BALL_RADIUS * 2.4, 0.005, 8, 28),
+      new THREE.MeshBasicMaterial({
+        color: '#fde047',
+        transparent: true,
+        opacity: 0.72,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      }),
+    );
+    this.auraRing.visible = false;
+    scene.add(this.auraRing);
+
+    // Projected drop shadow on table
     const sc = document.createElement('canvas');
     sc.width = 64;
     sc.height = 64;
@@ -105,9 +148,9 @@ export class BallVisuals {
     this.landingRing.visible = false;
     scene.add(this.landingRing);
 
-    // Glowing vertical Serve Ready Halo around the parked ball so players know to swing through it
+    // Serve ready / toss timing halo
     this.serveHalo = new THREE.Mesh(
-      new THREE.TorusGeometry(BALL_RADIUS * 2.7, 0.0045, 10, 32),
+      new THREE.TorusGeometry(BALL_RADIUS * 2.8, 0.005, 10, 32),
       new THREE.MeshBasicMaterial({
         color: '#fbbf24',
         transparent: true,
@@ -118,7 +161,7 @@ export class BallVisuals {
     this.serveHalo.visible = false;
     scene.add(this.serveHalo);
 
-    // 3D Strike-Plane Target Reticle (vertical inner ring + shrinking timing ring at z = 1.42)
+    // 3D Strike-Plane Target Reticle
     this.reticleGroup = new THREE.Group();
     this.reticleGroup.renderOrder = 20;
     this.reticleInner = new THREE.Mesh(
@@ -150,29 +193,55 @@ export class BallVisuals {
     this.reticleGroup.visible = false;
     scene.add(this.reticleGroup);
 
-    // Spin-colored velocity trail
-    this.trailPositions = new Float32Array(TRAIL_LEN * 3);
-    this.trailColors = new Float32Array(TRAIL_LEN * 3);
-    const trailGeo = new THREE.BufferGeometry();
-    trailGeo.setAttribute('position', new THREE.BufferAttribute(this.trailPositions, 3));
-    trailGeo.setAttribute('color', new THREE.BufferAttribute(this.trailColors, 3));
-    const trailMat = new THREE.LineBasicMaterial({
+    // Volumetric dual-crossed 3D ribbon geometry (horizontal + vertical strips)
+    const maxVerts = TRAIL_LEN * 2;
+    const indices: number[] = [];
+    for (let i = 0; i < TRAIL_LEN - 1; i++) {
+      const a = i * 2;
+      const b = a + 1;
+      const cIdx = a + 2;
+      const d = a + 3;
+      indices.push(a, b, cIdx, b, d, cIdx);
+    }
+
+    this.ribbonHPos = new Float32Array(maxVerts * 3);
+    this.ribbonVPos = new Float32Array(maxVerts * 3);
+    this.ribbonColors = new Float32Array(maxVerts * 3);
+
+    const ribbonMat = new THREE.MeshBasicMaterial({
       vertexColors: true,
       transparent: true,
-      opacity: 0.85,
+      opacity: 0.88,
+      side: THREE.DoubleSide,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
-    this.trailLine = new THREE.Line(trailGeo, trailMat);
-    this.trailLine.frustumCulled = false;
-    scene.add(this.trailLine);
+
+    const geoH = new THREE.BufferGeometry();
+    geoH.setAttribute('position', new THREE.BufferAttribute(this.ribbonHPos, 3));
+    geoH.setAttribute('color', new THREE.BufferAttribute(this.ribbonColors, 3));
+    geoH.setIndex(indices);
+    geoH.setDrawRange(0, 0);
+    this.ribbonHMesh = new THREE.Mesh(geoH, ribbonMat);
+    this.ribbonHMesh.frustumCulled = false;
+    scene.add(this.ribbonHMesh);
+
+    const geoV = new THREE.BufferGeometry();
+    geoV.setAttribute('position', new THREE.BufferAttribute(this.ribbonVPos, 3));
+    geoV.setAttribute('color', new THREE.BufferAttribute(this.ribbonColors, 3));
+    geoV.setIndex(indices);
+    geoV.setDrawRange(0, 0);
+    this.ribbonVMesh = new THREE.Mesh(geoV, ribbonMat);
+    this.ribbonVMesh.frustumCulled = false;
+    scene.add(this.ribbonVMesh);
   }
 
   clearTrail(): void {
     this.history = [];
-    this.trailPositions.fill(0);
-    this.trailColors.fill(0);
-    this.trailLine.geometry.setDrawRange(0, 0);
+    this.ribbonHMesh.geometry.setDrawRange(0, 0);
+    this.ribbonVMesh.geometry.setDrawRange(0, 0);
+    this.auraMesh.visible = false;
+    this.auraRing.visible = false;
   }
 
   update(
@@ -181,25 +250,84 @@ export class BallVisuals {
     ball: BallState,
     landing: PredictedLanding | null,
     showLandingHint: boolean,
+    showStrikeReticle: boolean,
     isServeReady = false,
     intercept: PredictedIntercept | null = null,
     reticleAligned = false,
+    isServeToss = false,
+    tossStrikeReady = false,
+    isPerfectTossWindow = false,
   ): void {
     this.mesh.position.set(ball.pos.x, ball.pos.y, ball.pos.z);
 
-    // Serve ready glowing halo
-    this.serveHalo.visible = isServeReady;
-    if (isServeReady) {
-      this.serveHalo.position.set(ball.pos.x, ball.pos.y, ball.pos.z);
-      const s = 0.92 + Math.sin(nowSec * 6.5) * 0.16;
-      this.serveHalo.scale.set(s, s, 1);
-      (this.serveHalo.material as THREE.MeshBasicMaterial).opacity =
-        0.55 + Math.sin(nowSec * 6.5) * 0.3;
+    // Skill-ball energy aura (Fever Smash = blazing orange-gold fire; Perfect Serve = electric cyan-gold!)
+    const isFever = Boolean(ball.active && ball.isFeverShot);
+    const isPerfect = Boolean(ball.active && ball.isPerfectServe && !isFever);
+    const hasSkillAura = isFever || isPerfect;
+    this.auraMesh.visible = hasSkillAura;
+    this.auraRing.visible = hasSkillAura;
+    const ballMat = this.mesh.material as THREE.MeshStandardMaterial;
+
+    if (hasSkillAura) {
+      this.auraMesh.position.set(ball.pos.x, ball.pos.y, ball.pos.z);
+      this.auraRing.position.set(ball.pos.x, ball.pos.y, ball.pos.z);
+      const pulse = 1.0 + Math.sin(nowSec * 28) * 0.22;
+      this.auraMesh.scale.setScalar(isFever ? pulse * 1.18 : pulse * 0.95);
+      this.auraRing.scale.setScalar(isFever ? 1.15 : 0.95);
+      this.auraRing.rotation.x += dt * 11;
+      this.auraRing.rotation.y += dt * 15;
+
+      const auraMat = this.auraMesh.material as THREE.MeshBasicMaterial;
+      const ringMat = this.auraRing.material as THREE.MeshBasicMaterial;
+      if (isFever) {
+        auraMat.color.copy(FEVER_OUTER_COLOR);
+        auraMat.opacity = 0.52;
+        ringMat.color.copy(FEVER_CORE_COLOR);
+        ballMat.emissive.set('#f59e0b');
+        ballMat.emissiveIntensity = 0.95;
+      } else {
+        auraMat.color.copy(PERFECT_SERVE_COLOR);
+        auraMat.opacity = 0.42;
+        ringMat.color.copy(PERFECT_SERVE_GOLD);
+        ballMat.emissive.set('#38bdf8');
+        ballMat.emissiveIntensity = 0.72;
+      }
+    } else {
+      ballMat.emissive.set('#ffedd5');
+      ballMat.emissiveIntensity = 0.14;
     }
 
-    // 3D Strike-Plane Target Reticle (eliminates 2D-monitor depth guessing!)
+    // Serve ready / toss timing glowing halo
+    const showServeHalo = isServeReady || isServeToss;
+    this.serveHalo.visible = showServeHalo;
+    if (showServeHalo) {
+      this.serveHalo.position.set(ball.pos.x, ball.pos.y, ball.pos.z);
+      const haloMat = this.serveHalo.material as THREE.MeshBasicMaterial;
+      if (isServeToss && isPerfectTossWindow) {
+        haloMat.color.set('#34d399');
+        const s = 1.24 + Math.sin(nowSec * 18) * 0.16;
+        this.serveHalo.scale.set(s, s, 1);
+        haloMat.opacity = 0.95;
+      } else if (isServeToss && tossStrikeReady) {
+        haloMat.color.set('#fde047');
+        const s = 1.05 + Math.sin(nowSec * 12) * 0.1;
+        this.serveHalo.scale.set(s, s, 1);
+        haloMat.opacity = 0.8;
+      } else if (isServeToss) {
+        haloMat.color.set('#38bdf8');
+        this.serveHalo.scale.set(0.92, 0.92, 1);
+        haloMat.opacity = 0.65;
+      } else {
+        haloMat.color.set('#fbbf24');
+        const s = 0.92 + Math.sin(nowSec * 6.5) * 0.16;
+        this.serveHalo.scale.set(s, s, 1);
+        haloMat.opacity = 0.55 + Math.sin(nowSec * 6.5) * 0.3;
+      }
+    }
+
+    // 3D Strike-Plane Target Reticle (independently toggleable in settings!)
     const showReticle =
-      showLandingHint &&
+      showStrikeReticle &&
       ball.active &&
       ball.vel.z > 0.35 &&
       intercept !== null &&
@@ -232,7 +360,7 @@ export class BallVisuals {
       }
     }
 
-    // Physically accurate quaternion rotation from angular velocity vector ω
+    // Quaternion rotation from angular velocity
     const wx = ball.spin.x;
     const wy = ball.spin.y;
     const wz = ball.spin.z;
@@ -257,7 +385,7 @@ export class BallVisuals {
       (this.shadowMesh.material as THREE.MeshBasicMaterial).opacity = Math.max(0.18, 0.85 - h * 0.65);
     }
 
-    // Landing prediction ring (only shown for incoming ball on player's side)
+    // Landing prediction ring (independently toggleable in settings!)
     if (showLandingHint && ball.active && landing && landing.onTable && landing.z >= 0 && ball.vel.z > 0.5) {
       this.landingRing.visible = true;
       this.landingRing.position.set(landing.x, TABLE_HEIGHT + 0.0035, landing.z);
@@ -267,29 +395,70 @@ export class BallVisuals {
       this.landingRing.visible = false;
     }
 
-    // Update spin-colored ribbon trail (blazing golden-fire comet on Fever Smash!)
+    // Update volumetric 3D ribbon trail (huge blazing flame/lightning comet on skill balls!)
     if (ball.active) {
       const { spinType } = classifySpin(ball.vel, ball.spin);
-      const col = ball.isFeverShot ? FEVER_COLOR : SPIN_COLORS[spinType];
-      this.history.push({ x: ball.pos.x, y: ball.pos.y, z: ball.pos.z, color: col });
+      const col = isFever
+        ? FEVER_OUTER_COLOR
+        : isPerfect
+          ? PERFECT_SERVE_COLOR
+          : SPIN_COLORS[spinType];
+      const baseWidth = isFever ? 0.044 : isPerfect ? 0.032 : 0.014;
+      this.history.push({ x: ball.pos.x, y: ball.pos.y, z: ball.pos.z, width: baseWidth, color: col });
       if (this.history.length > TRAIL_LEN) this.history.shift();
     } else if (this.history.length > 0) {
       this.history.shift();
     }
 
     const n = this.history.length;
+    if (n < 2) {
+      this.ribbonHMesh.geometry.setDrawRange(0, 0);
+      this.ribbonVMesh.geometry.setDrawRange(0, 0);
+      return;
+    }
+
     for (let i = 0; i < n; i++) {
       const pt = this.history[i];
       const fade = (i + 1) / n;
-      this.trailPositions[i * 3] = pt.x;
-      this.trailPositions[i * 3 + 1] = pt.y;
-      this.trailPositions[i * 3 + 2] = pt.z;
-      this.trailColors[i * 3] = pt.color.r * fade;
-      this.trailColors[i * 3 + 1] = pt.color.g * fade;
-      this.trailColors[i * 3 + 2] = pt.color.b * fade;
+      const halfW = pt.width * fade;
+      const vIdx = i * 6;
+
+      // Horizontal strip (+/- X)
+      this.ribbonHPos[vIdx] = pt.x - halfW;
+      this.ribbonHPos[vIdx + 1] = pt.y;
+      this.ribbonHPos[vIdx + 2] = pt.z;
+      this.ribbonHPos[vIdx + 3] = pt.x + halfW;
+      this.ribbonHPos[vIdx + 4] = pt.y;
+      this.ribbonHPos[vIdx + 5] = pt.z;
+
+      // Vertical strip (+/- Y) so ribbon looks volumetric from EVERY camera angle!
+      this.ribbonVPos[vIdx] = pt.x;
+      this.ribbonVPos[vIdx + 1] = pt.y - halfW;
+      this.ribbonVPos[vIdx + 2] = pt.z;
+      this.ribbonVPos[vIdx + 3] = pt.x;
+      this.ribbonVPos[vIdx + 4] = pt.y + halfW;
+      this.ribbonVPos[vIdx + 5] = pt.z;
+
+      // Brighten leading edge toward white-gold on skill balls
+      const bright = fade * fade;
+      const r = Math.min(1, pt.color.r * bright + (isFever && fade > 0.7 ? 0.35 : 0));
+      const g = Math.min(1, pt.color.g * bright + (hasSkillAura && fade > 0.7 ? 0.32 : 0));
+      const b = Math.min(1, pt.color.b * bright + (isPerfect && fade > 0.7 ? 0.3 : 0));
+
+      this.ribbonColors[vIdx] = r;
+      this.ribbonColors[vIdx + 1] = g;
+      this.ribbonColors[vIdx + 2] = b;
+      this.ribbonColors[vIdx + 3] = r;
+      this.ribbonColors[vIdx + 4] = g;
+      this.ribbonColors[vIdx + 5] = b;
     }
-    this.trailLine.geometry.setDrawRange(0, n);
-    (this.trailLine.geometry.attributes.position as THREE.BufferAttribute).needsUpdate = true;
-    (this.trailLine.geometry.attributes.color as THREE.BufferAttribute).needsUpdate = true;
+
+    const triIndexCount = (n - 1) * 6;
+    this.ribbonHMesh.geometry.setDrawRange(0, triIndexCount);
+    this.ribbonVMesh.geometry.setDrawRange(0, triIndexCount);
+    (this.ribbonHMesh.geometry.attributes.position as THREE.BufferAttribute).needsUpdate = true;
+    (this.ribbonVMesh.geometry.attributes.position as THREE.BufferAttribute).needsUpdate = true;
+    (this.ribbonHMesh.geometry.attributes.color as THREE.BufferAttribute).needsUpdate = true;
+    (this.ribbonVMesh.geometry.attributes.color as THREE.BufferAttribute).needsUpdate = true;
   }
 }

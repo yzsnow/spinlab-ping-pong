@@ -72,6 +72,23 @@ export class SoundEngine {
     return this.volume * mult;
   }
 
+  playBallToss(): void {
+    const g = this.gainScale(0.36);
+    if (g <= 0.005 || !this.ctx) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(290, now);
+    osc.frequency.exponentialRampToValueAtTime(640, now + 0.095);
+    gain.gain.setValueAtTime(g * 0.28, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.11);
+    osc.connect(gain);
+    gain.connect(this.ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.12);
+  }
+
   playTableBounce(impactSpeed: number, isEdge = false): void {
     const g = this.gainScale(Math.min(1, 0.25 + impactSpeed * 0.08));
     if (g <= 0.005 || !this.ctx) return;

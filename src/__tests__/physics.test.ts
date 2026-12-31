@@ -78,18 +78,18 @@ describe('SpinLab 480Hz Ping-Pong Physics', () => {
     expect(land!.x).toBeLessThan(-0.05);
   });
 
-  it('couples spin with table friction (topspin kicks faster, backspin brakes)', () => {
+  it('keeps table bounces clean and predictable without harsh spin braking', () => {
     const topV = { x: 0, y: -2.0, z: -5.0 };
-    const topS = { x: -260, y: 0, z: 0 };
+    const topS = { x: -120, y: 0, z: 0 };
     resolveSurfaceImpact(topV, topS, { x: 0, y: 0, z: 0 }, { x: 0, y: 1, z: 0 }, TABLE_RESTITUTION, TABLE_FRICTION, 0);
 
     const backV = { x: 0, y: -2.0, z: -5.0 };
-    const backS = { x: 260, y: 0, z: 0 };
+    const backS = { x: 120, y: 0, z: 0 };
     resolveSurfaceImpact(backV, backS, { x: 0, y: 0, z: 0 }, { x: 0, y: 1, z: 0 }, TABLE_RESTITUTION, TABLE_FRICTION, 0);
 
-    // Topspin keeps / gains far more forward speed (-Z) than backspin
-    expect(Math.abs(topV.z)).toBeGreaterThan(Math.abs(backV.z));
-    expect(Math.abs(backV.z)).toBeLessThan(4.5);
+    // Light readable spin difference, but no punishing dead-stop braking
+    expect(Math.abs(topV.z)).toBeGreaterThanOrEqual(Math.abs(backV.z));
+    expect(Math.abs(backV.z)).toBeGreaterThan(4.6);
   });
 
   it('prevents high-speed (30 m/s) tunneling through thin paddle and net via Swept-CCD', () => {

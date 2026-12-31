@@ -4,33 +4,44 @@ import { vec3Normalize } from '../physics/BallPhysics';
 
 export interface HandFrame {
   detected: boolean;
-  /** Mirrored horizontal palm coordinate [0, 1] (0 = player left, 1 = player right). */
+  /** Mirrored horizontal fingertip coordinate [0, 1] (0 = player left, 1 = player right). */
   mirroredX: number;
-  /** Vertical palm coordinate [0, 1] (0 = top, 1 = bottom). */
+  /** Vertical fingertip coordinate [0, 1] (0 = top, 1 = bottom). */
   y: number;
-  /** Apparent palm size (distance wrist 0 -> middle MCP 9) used for depth & push estimation. */
+  /** Apparent finger/hand scale (distance index MCP 5 -> tip 8, fallback palm size). */
   palmScale: number;
-  /** Estimated palm normal facing forward toward opponent (-Z is forward). */
+  /** Gentle paddle normal facing forward toward opponent (-Z is forward). */
   palmNormal: Vec3;
-  /** True when palm shoots upward abruptly to toss a serve ball. */
+  /** True when the player flicks their finger sharply upward to toss the serve ball. */
   tossGesture: boolean;
   timestampSec: number;
 }
 
-const HAND_CONNECTIONS: ReadonlyArray<[number, number]> = [
-  [0, 1], [1, 2], [2, 3], [3, 4],
-  [0, 5], [5, 6], [6, 7], [7, 8],
-  [5, 9], [9, 10], [10, 11], [11, 12],
-  [9, 13], [13, 14], [14, 15], [15, 16],
-  [13, 17], [17, 18], [18, 19], [19, 20],
-  [0, 17],
+const INDEX_FINGER_CONNECTIONS: ReadonlyArray<[number, number]> = [
+  [5, 6],
+  [6, 7],
+  [7, 8],
 ];
 
-const LOCAL_WASM_PATH = '/mediapipe/wasm';
-const LOCAL_MODEL_PATH = '/mediapipe/hand_landmarker.task';
+const SECONDARY_CONNECTIONS: ReadonlyArray<[number, number]> = [
+  [0, 5],
+  [0, 9],
+  [5, 9],
+  [9, 10],
+  [10, 11],
+  [11, 12],
+];
+
 const CDN_WASM_PATH = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.22-rc.20250304/wasm';
 const CDN_MODEL_PATH =
   'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task';
+
+function resolveLocalAsset(relativePath: string): string {
+  if (typeof window !== 'undefined' && window.location) {
+    return new URL(relativePath, window.location.href).href;
+  }
+  return `/${relativePath}`;
+}
 
 export class HandTracker {
   private landmarker: HandLandmarker | null = null;
@@ -47,6 +58,8 @@ export class HandTracker {
   private fpsFrames = 0;
   private fpsWindowStart = 0;
   private currentFps = 0;
+  private tipHistory: Array<{ x: number; y: number; t: number }> = [];
+  private lastTossGestureSec = -10;
   private onStatusChange?: (status: TrackingStatus) => void;
 
   constructor(onStatusChange?: (status: TrackingStatus) => void) {
@@ -83,22 +96,22 @@ export class HandTracker {
       this.setStatus({
         state: 'error',
         label: '无摄像头API',
-        error: '当前浏览器环境不支持摄像头采集，已切换为鼠标模式',
+        error: '当前环境不支持摄像头采集，已切换为鼠标模式',
       });
       return false;
     }
 
     this.initializing = true;
-    this.setStatus({ state: 'loading', label: '加载手势模型...' });
+    this.setStatus({ state: 'loading', label: '加载指尖追踪...' });
 
     try {
-      // 1. Request fast low-latency 320x240 webcam stream (2–3x faster MediaPipe inference!)
+      // Request ultra-low-latency 320x240 high-FPS stream for snappy finger tracking
       const stream = await navigator.mediaDevices.getUserMedia({
         video: {
-          width: { ideal: 320 },
-          height: { ideal: 240 },
+          width: { ideal: 320, max: 640 },
+          height: { ideal: 240, max: 480 },
           facingMode: 'user',
-          frameRate: { ideal: 30, max: 60 },
+          frameRate: { ideal: 60, min: 24 },
         },
         audio: false,
       });
@@ -107,14 +120,14 @@ export class HandTracker {
       this.video.srcObject = stream;
       await this.video.play();
 
-      // 2. Load MediaPipe HandLandmarker (local assets first, CDN fallback)
       if (!this.landmarker) {
         this.landmarker = await this.createLandmarker();
       }
 
       this.running = true;
       this.lastVideoTime = -1;
-      this.setStatus({ state: 'lost', label: '请将手放入画面' });
+      this.tipHistory = [];
+      this.setStatus({ state: 'lost', label: '请伸出食指对准画面' });
       return true;
     } catch (err) {
       this.stopStreamOnly();
@@ -132,9 +145,12 @@ export class HandTracker {
   }
 
   private async createLandmarker(): Promise<HandLandmarker> {
+    const localWasm = resolveLocalAsset('mediapipe/wasm');
+    const localModel = resolveLocalAsset('mediapipe/hand_landmarker.task');
+
     const attempts: Array<{ wasm: string; model: string; delegate: 'GPU' | 'CPU' }> = [
-      { wasm: LOCAL_WASM_PATH, model: LOCAL_MODEL_PATH, delegate: 'GPU' },
-      { wasm: LOCAL_WASM_PATH, model: LOCAL_MODEL_PATH, delegate: 'CPU' },
+      { wasm: localWasm, model: localModel, delegate: 'GPU' },
+      { wasm: localWasm, model: localModel, delegate: 'CPU' },
       { wasm: CDN_WASM_PATH, model: CDN_MODEL_PATH, delegate: 'CPU' },
     ];
 
@@ -149,9 +165,10 @@ export class HandTracker {
           },
           runningMode: 'VIDEO',
           numHands: 1,
-          minHandDetectionConfidence: 0.4,
-          minHandPresenceConfidence: 0.4,
-          minTrackingConfidence: 0.4,
+          // Lower thresholds significantly boost recall & keep fast finger flicks locked!
+          minHandDetectionConfidence: 0.22,
+          minHandPresenceConfidence: 0.22,
+          minTrackingConfidence: 0.18,
         });
       } catch (e) {
         lastErr = e;
@@ -164,6 +181,7 @@ export class HandTracker {
     this.running = false;
     this.stopStreamOnly();
     this.lastDetectedFrame = null;
+    this.tipHistory = [];
     this.setStatus({ state: 'idle', label: '已暂停' });
   }
 
@@ -178,7 +196,8 @@ export class HandTracker {
   }
 
   /**
-   * Processes the latest webcam frame (if advanced) and updates PiP preview canvas.
+   * Processes the latest webcam frame using index fingertip (landmark 8 + 7 blend)
+   * for fast, low-effort, high-recall tracking.
    */
   processFrame(nowSec: number, handedness: Handedness): HandFrame | null {
     if (!this.running || !this.landmarker || this.video.readyState < 2) {
@@ -203,15 +222,15 @@ export class HandTracker {
 
     this.drawPip(landmarks ?? null, handedness);
 
-    if (!landmarks || landmarks.length < 21) {
+    if (!landmarks || landmarks.length < 9) {
       if (this.status.state !== 'lost') {
-        this.setStatus({ state: 'lost', label: '请将手放入画面' });
+        this.setStatus({ state: 'lost', label: '请伸出食指对准画面' });
       }
       this.lastDetectedFrame = {
         detected: false,
         mirroredX: 0.5,
-        y: 0.55,
-        palmScale: 0.175,
+        y: 0.52,
+        palmScale: 0.14,
         palmNormal: { x: 0, y: 0.08, z: -1 },
         tossGesture: false,
         timestampSec: nowSec,
@@ -219,34 +238,48 @@ export class HandTracker {
       return this.lastDetectedFrame;
     }
 
-    // Palm centroid using wrist + 4 MCP knuckles (0, 5, 9, 13, 17)
-    const idx = [0, 5, 9, 13, 17];
-    let rawX = 0;
-    let rawY = 0;
-    for (const i of idx) {
-      rawX += landmarks[i].x;
-      rawY += landmarks[i].y;
-    }
-    rawX /= idx.length;
-    rawY /= idx.length;
-
+    // Track index fingertip (landmark 8) lightly stabilized with DIP joint (landmark 7)
+    // Falls back gracefully to middle fingertip (12) if index is tucked
+    const indexTip = landmarks[8];
+    const indexDip = landmarks[7];
+    const indexMcp = landmarks[5];
+    const rawX = indexTip.x * 0.85 + indexDip.x * 0.15;
+    const rawY = indexTip.y * 0.85 + indexDip.y * 0.15;
     const mirroredX = 1 - rawX;
 
-    // Tilt-invariant apparent palm size: tilting wrist forward to loop won't shrink palm distance
-    const wristToMid = Math.hypot(landmarks[9].x - landmarks[0].x, landmarks[9].y - landmarks[0].y);
-    const palmWidth = Math.hypot(landmarks[17].x - landmarks[5].x, landmarks[17].y - landmarks[5].y);
-    const palmScale = Math.max(wristToMid, palmWidth * 1.15);
+    // Apparent finger length for lightweight depth scale
+    const fingerLen = Math.hypot(indexTip.x - indexMcp.x, indexTip.y - indexMcp.y);
+    const palmScale = Math.max(0.06, fingerLen * 1.15);
 
-    // Flip-proof, smooth paddle orientation estimator (never flips 180° backward!)
-    const yawRaw = (landmarks[0].x - landmarks[9].x) * 1.2 + (mirroredX - 0.5) * -0.55;
-    const pitchRaw = clamp((landmarks[9].z - landmarks[0].z) * 4.5, -0.45, 0.45);
+    // Record short trail for upward finger-flick serve toss detection + PiP visual trail
+    this.tipHistory.push({ x: rawX, y: rawY, t: nowSec });
+    while (this.tipHistory.length > 10 || (this.tipHistory.length > 1 && nowSec - this.tipHistory[0].t > 0.18)) {
+      this.tipHistory.shift();
+    }
+
+    let tossGesture = false;
+    if (this.tipHistory.length >= 2 && nowSec - this.lastTossGestureSec > 0.55) {
+      const oldest = this.tipHistory[0];
+      const dyUp = oldest.y - rawY; // positive when finger moves upward in camera frame
+      const dxAbs = Math.abs(rawX - oldest.x);
+      const dtHist = Math.max(0.03, nowSec - oldest.t);
+      const upSpeed = dyUp / dtHist;
+      // Crisp upward finger flick (primarily vertical) triggers ball toss!
+      if (dyUp > 0.075 && upSpeed > 0.65 && dyUp > dxAbs * 1.1) {
+        tossGesture = true;
+        this.lastTossGestureSec = nowSec;
+      }
+    }
+
+    // Smooth, natural paddle facing based on horizontal position (never flips!)
+    const yawRaw = (mirroredX - 0.5) * -0.45;
     const normal = vec3Normalize(
       {
-        x: clamp(handedness === 'left' ? -yawRaw : yawRaw, -0.42, 0.42),
-        y: clamp(pitchRaw + 0.06, -0.38, 0.42),
+        x: clamp(handedness === 'left' ? -yawRaw : yawRaw, -0.34, 0.34),
+        y: 0.08,
         z: -1,
       },
-      { x: 0, y: 0.06, z: -1 },
+      { x: 0, y: 0.08, z: -1 },
     );
 
     if (this.fpsWindowStart === 0) this.fpsWindowStart = nowSec;
@@ -256,14 +289,14 @@ export class HandTracker {
       this.fpsFrames = 0;
       this.fpsWindowStart = nowSec;
       if (this.status.state === 'tracking') {
-        this.setStatus({ state: 'tracking', label: `稳定追踪 · ${this.currentFps}fps` });
+        this.setStatus({ state: 'tracking', label: `指尖追踪 · ${this.currentFps}fps` });
       }
     }
 
     if (this.status.state !== 'tracking') {
       this.setStatus({
         state: 'tracking',
-        label: this.currentFps > 0 ? `稳定追踪 · ${this.currentFps}fps` : '稳定追踪',
+        label: this.currentFps > 0 ? `指尖追踪 · ${this.currentFps}fps` : '指尖追踪中',
       });
     }
 
@@ -273,7 +306,7 @@ export class HandTracker {
       y: rawY,
       palmScale,
       palmNormal: normal,
-      tossGesture: false,
+      tossGesture,
       timestampSec: nowSec,
     };
 
@@ -298,34 +331,60 @@ export class HandTracker {
     ctx.scale(-1, 1);
     ctx.drawImage(this.video, 0, 0, w, h);
 
-    // Subtle dashed "comfortable hand zone" guide box (22%..78% X, 35%..85% Y)
+    // Comfortable finger zone guide box
     ctx.save();
     ctx.strokeStyle = 'rgba(251, 191, 36, 0.45)';
     ctx.lineWidth = 1.25;
     ctx.setLineDash([4, 4]);
-    ctx.strokeRect(w * 0.22, h * 0.35, w * 0.56, h * 0.50);
+    ctx.strokeRect(w * 0.18, h * 0.22, w * 0.64, h * 0.58);
     ctx.restore();
 
-    if (landmarks && landmarks.length >= 21) {
-      ctx.strokeStyle = 'rgba(56, 189, 248, 0.9)';
-      ctx.lineWidth = 2;
+    // Draw fingertip motion trail
+    if (this.tipHistory.length >= 2) {
+      ctx.strokeStyle = 'rgba(251, 191, 36, 0.78)';
+      ctx.lineWidth = 2.5;
       ctx.beginPath();
-      for (const [a, b] of HAND_CONNECTIONS) {
-        const pa = landmarks[a];
-        const pb = landmarks[b];
-        ctx.moveTo(pa.x * w, pa.y * h);
-        ctx.lineTo(pb.x * w, pb.y * h);
+      for (let i = 0; i < this.tipHistory.length; i++) {
+        const pt = this.tipHistory[i];
+        if (i === 0) ctx.moveTo(pt.x * w, pt.y * h);
+        else ctx.lineTo(pt.x * w, pt.y * h);
+      }
+      ctx.stroke();
+    }
+
+    if (landmarks && landmarks.length >= 13) {
+      // Subtle secondary hand guide
+      ctx.strokeStyle = 'rgba(148, 163, 184, 0.42)';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      for (const [a, b] of SECONDARY_CONNECTIONS) {
+        ctx.moveTo(landmarks[a].x * w, landmarks[a].y * h);
+        ctx.lineTo(landmarks[b].x * w, landmarks[b].y * h);
       }
       ctx.stroke();
 
-      for (let i = 0; i < landmarks.length; i++) {
-        const p = landmarks[i];
-        const isPalmAnchor = i === 0 || i === 5 || i === 9 || i === 13 || i === 17;
-        ctx.fillStyle = isPalmAnchor ? '#ff5a2a' : '#e0f2fe';
-        ctx.beginPath();
-        ctx.arc(p.x * w, p.y * h, isPalmAnchor ? 3.5 : 2, 0, Math.PI * 2);
-        ctx.fill();
+      // Highlighted index finger bones
+      ctx.strokeStyle = '#38bdf8';
+      ctx.lineWidth = 2.8;
+      ctx.beginPath();
+      for (const [a, b] of INDEX_FINGER_CONNECTIONS) {
+        ctx.moveTo(landmarks[a].x * w, landmarks[a].y * h);
+        ctx.lineTo(landmarks[b].x * w, landmarks[b].y * h);
       }
+      ctx.stroke();
+
+      // Glowing index fingertip target ring (landmark 8)
+      const tip = landmarks[8];
+      ctx.strokeStyle = '#fbbf24';
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.arc(tip.x * w, tip.y * h, 8, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.fillStyle = '#ff5a2a';
+      ctx.beginPath();
+      ctx.arc(tip.x * w, tip.y * h, 4.2, 0, Math.PI * 2);
+      ctx.fill();
     }
 
     ctx.restore();

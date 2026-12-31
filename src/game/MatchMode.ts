@@ -3,6 +3,7 @@ import type {
   BallState,
   CalloutEvent,
   CollisionEvent,
+  ControlMode,
   MatchPhase,
   MatchSnapshot,
   PaddleState,
@@ -16,10 +17,12 @@ export interface MatchCallbacks {
   onMatchOver?: (winner: 'player' | 'ai', playerScore: number, aiScore: number, longestRally: number) => void;
 }
 
+/** Delay after tossing before the paddle can strike the rising ball (prevents instant hit on toss click). */
+export const TOSS_STRIKE_DELAY_SEC = 0.15;
+
 /**
- * Pure, testable ITTF table-tennis rule state machine (supports 11-point or 7-point Tour stages).
- * Handles 2-serve rotation, Deuce (1-serve rotation, win by 2), LET serves,
- * edge balls, double bounces, net faults, and match termination.
+ * Fun-first table-tennis match state machine (supports 11-point quick match & 7-point Tour stages).
+ * Features a crisp 2-step Toss -> Hit serve flow, 2-serve rotation, Deuce, LET serves, and match completion.
  */
 export class MatchMode {
   public phase: MatchPhase = 'SERVE_READY';
@@ -75,12 +78,30 @@ export class MatchMode {
     return pLead || aLead;
   }
 
-  getSnapshot(): MatchSnapshot {
+  isTossStrikeWindowOpen(): boolean {
+    return this.phase === 'SERVE_TOSS' && this.server === 'player' && this.phaseTimer >= TOSS_STRIKE_DELAY_SEC;
+  }
+
+  /**
+   * Apex sweet-spot window during a player toss (~0.21s..0.46s):
+   * Hitting the ball while the halo glows bright emerald launches a blazing PERFECT SERVE!
+   */
+  isPerfectTossWindow(): boolean {
+    return this.phase === 'SERVE_TOSS' && this.server === 'player' && this.phaseTimer >= 0.21 && this.phaseTimer <= 0.46;
+  }
+
+  getSnapshot(controlMode?: ControlMode): MatchSnapshot {
     let servePrompt: string | null = null;
     if (this.phase === 'SERVE_READY' && this.server === 'player') {
-      servePrompt = '直接挥拍击球发球 · 或点击/空格发球';
+      if (controlMode === 'camera') {
+        servePrompt = '食指向上一挑 / 空格 抛球';
+      } else {
+        servePrompt = '单击左键 / 空格 抛球';
+      }
     } else if (this.phase === 'SERVE_TOSS' && this.server === 'player') {
-      servePrompt = '挥拍击球发球！';
+      servePrompt = this.isPerfectTossWindow()
+        ? '⚡ 完美时机！立刻挥拍或点击发球！'
+        : '球已抛起！移动或再点左键击球！';
     } else if (this.phase === 'MATCH_OVER') {
       servePrompt = this.winner === 'player' ? '恭喜获胜！点击查看战绩' : '惜败一局，点击再战！';
     }
@@ -102,11 +123,11 @@ export class MatchMode {
   }
 
   /**
-   * Parks the ready serve ball at a FIXED inviting spot directly in front of the player
-   * (never runs away sideways with your paddle!).
+   * Parks the ready serve ball in front of the player waiting for the toss action.
    */
-  parkBallForPlayerServe(ball: BallState): void {
-    ball.pos = { x: 0, y: 1.0, z: 1.40 };
+  parkBallForPlayerServe(ball: BallState, paddleX = 0): void {
+    const clampedX = Math.max(-0.42, Math.min(0.42, paddleX));
+    ball.pos = { x: clampedX, y: 0.90, z: 1.40 };
     ball.vel = { x: 0, y: 0, z: 0 };
     ball.spin = { x: 0, y: 0, z: 0 };
     ball.active = false;
@@ -118,102 +139,15 @@ export class MatchMode {
   }
 
   /**
-   * Effortless webcam & mouse serve: simply swing your paddle through the glowing
-   * hovering serve ball and it IMMEDIATELY launches cleanly over the net with real spin!
+   * Step 1 of player serve: tosses the ball cleanly upward into the air!
    */
-  tryDirectSwingServe(
-    ball: BallState,
-    paddle: PaddleState,
-    assistLevel: AssistLevel,
-  ): { served: boolean; impactSpeed: number; tangentialSpeed: number } {
-    if (this.phase !== 'SERVE_READY' || this.server !== 'player' || this.phaseTimer < 0.35) {
-      return { served: false, impactSpeed: 0, tangentialSpeed: 0 };
-    }
-
-    const dx = paddle.pos.x - ball.pos.x;
-    const dy = paddle.pos.y - ball.pos.y;
-    const dz = paddle.pos.z - ball.pos.z;
-    const xyDist = Math.hypot(dx, dy);
-    const maxXY = assistLevel === 'casual' ? 0.21 : assistLevel === 'standard' ? 0.175 : 0.125;
-    const maxZ = assistLevel === 'pro' ? 0.14 : 0.26;
-
-    if (xyDist > maxXY || Math.abs(dz) > maxZ) {
-      return { served: false, impactSpeed: 0, tangentialSpeed: 0 };
-    }
-
-    const planarSpeed = Math.hypot(paddle.vel.x, paddle.vel.y);
-    const hasSwing = planarSpeed > 0.55 || paddle.vel.z < -2.6;
-    if (!hasSwing) {
-      return { served: false, impactSpeed: 0, tangentialSpeed: 0 };
-    }
-
-    return this.executePlayerServe(ball, paddle.vel.x, paddle.vel.y, paddle.vel.z);
-  }
-
-  /**
-   * One-click / Spacebar instant serve so the player is never stuck waiting to serve.
-   */
-  launchInstantServe(ball: BallState, paddleVelX = 0, paddleVelY = 1.2): { served: boolean; impactSpeed: number; tangentialSpeed: number } {
-    if (this.phase !== 'SERVE_READY' || this.server !== 'player') {
-      return { served: false, impactSpeed: 0, tangentialSpeed: 0 };
-    }
-    return this.executePlayerServe(ball, paddleVelX, paddleVelY, -4.5);
-  }
-
-  private executePlayerServe(
-    ball: BallState,
-    vxPad: number,
-    vyPad: number,
-    vzPad: number,
-  ): { served: boolean; impactSpeed: number; tangentialSpeed: number } {
-    // Derive real spin from player's brush motion
-    const spinX = Math.max(-180, Math.min(140, -vyPad * 28));
-    const spinY = Math.max(-150, Math.min(150, vxPad * 24));
-    const spin = { x: spinX, y: spinY, z: 0 };
-
-    const targetX = Math.max(-TABLE_HALF_WIDTH * 0.72, Math.min(TABLE_HALF_WIDTH * 0.72, vxPad * 0.12));
-    const power = Math.max(0, Math.min(1, (Math.hypot(vxPad, vyPad, vzPad) - 1.5) / 6.5));
-    const targetZ = -0.62 - power * 0.38;
-
-    const startPos = { x: ball.pos.x, y: Math.max(0.96, ball.pos.y), z: ball.pos.z };
-    if (this.simplifiedServe) {
-      const flightTime = 0.54 - power * 0.14;
-      ball.vel = solveShotVelocity(startPos, targetX, targetZ, spin, flightTime, 0.085);
-    } else {
-      ball.vel = solveServeVelocity(startPos, 0.65, targetX, targetZ, spin);
-    }
-
-    ball.pos = startPos;
-    ball.spin = spin;
-    ball.active = true;
-    ball.lastHitBy = 'player';
-    ball.bouncesOnPlayer = 0;
-    ball.bouncesOnAI = 0;
-    ball.hitNet = false;
-    ball.isServeBall = true;
-
-    this.phase = 'SERVE_IN_FLIGHT';
-    this.phaseTimer = 0;
-    this.rallyHits = 1;
-
-    return {
-      served: true,
-      impactSpeed: Math.max(4.5, Math.abs(vzPad) * 1.1 + 1.8),
-      tangentialSpeed: Math.hypot(vxPad, vyPad),
-    };
-  }
-
-  /**
-   * Initiates the player's serve toss directly along the player paddle's Z plane
-   * (kept for optional toss-and-hit play & automated tests).
-   */
-  triggerPlayerToss(ball: BallState, paddleX: number, paddleZ = 1.46, centerFallback = false): boolean {
+  triggerPlayerToss(ball: BallState, paddleX: number, paddleZ = 1.42, centerFallback = false): boolean {
     if (this.phase !== 'SERVE_READY' || this.server !== 'player') return false;
     const rawX = centerFallback ? 0 : paddleX;
-    const serveX = Math.max(-TABLE_HALF_WIDTH * 0.72, Math.min(TABLE_HALF_WIDTH * 0.72, rawX));
-    const serveZ = Math.max(1.32, Math.min(1.52, paddleZ - 0.04));
-    ball.pos = { x: serveX, y: 0.96, z: serveZ };
-    ball.vel = { x: 0, y: 2.55, z: 0.02 };
+    const serveX = Math.max(-TABLE_HALF_WIDTH * 0.65, Math.min(TABLE_HALF_WIDTH * 0.65, rawX));
+    const serveZ = Math.max(1.34, Math.min(1.48, paddleZ - 0.02));
+    ball.pos = { x: serveX, y: 0.92, z: serveZ };
+    ball.vel = { x: 0, y: 2.75, z: 0 };
     ball.spin = { x: 0, y: 0, z: 0 };
     ball.active = true;
     ball.lastHitBy = null;
@@ -228,6 +162,122 @@ export class MatchMode {
   }
 
   /**
+   * Step 2 of player serve: strikes the tossed ball cleanly over the net when the paddle
+   * sweeps near it during the airborne toss window!
+   */
+  tryHitTossedServe(
+    ball: BallState,
+    paddle: PaddleState,
+    assistLevel: AssistLevel,
+  ): { served: boolean; perfect: boolean; impactSpeed: number; tangentialSpeed: number } {
+    if (!this.isTossStrikeWindowOpen()) {
+      return { served: false, perfect: false, impactSpeed: 0, tangentialSpeed: 0 };
+    }
+
+    const dx = paddle.pos.x - ball.pos.x;
+    const dy = paddle.pos.y - ball.pos.y;
+    const dz = paddle.pos.z - ball.pos.z;
+    const xyDist = Math.hypot(dx, dy);
+    const maxXY = assistLevel === 'casual' ? 0.25 : 0.21;
+    const maxZ = 0.28;
+
+    if (xyDist > maxXY || Math.abs(dz) > maxZ) {
+      return { served: false, perfect: false, impactSpeed: 0, tangentialSpeed: 0 };
+    }
+
+    const planarSpeed = Math.hypot(paddle.vel.x, paddle.vel.y);
+    const hasSwing = planarSpeed > 0.35 || paddle.vel.z < -2.2 || this.phaseTimer >= 0.28;
+    if (!hasSwing) {
+      return { served: false, perfect: false, impactSpeed: 0, tangentialSpeed: 0 };
+    }
+
+    return this.executePlayerServe(ball, paddle.vel.x, paddle.vel.y, paddle.vel.z, this.isPerfectTossWindow());
+  }
+
+  /**
+   * Strikes the currently tossed ball immediately (e.g., player clicks a second time while ball is in the air).
+   */
+  strikeTossedBallNow(
+    ball: BallState,
+    paddleVelX = 0,
+    paddleVelY = 1.2,
+  ): { served: boolean; perfect: boolean; impactSpeed: number; tangentialSpeed: number } {
+    if (!this.isTossStrikeWindowOpen()) {
+      return { served: false, perfect: false, impactSpeed: 0, tangentialSpeed: 0 };
+    }
+    return this.executePlayerServe(ball, paddleVelX, paddleVelY, -4.8, this.isPerfectTossWindow());
+  }
+
+  /**
+   * Legacy helper kept for backward compatibility (triggers a toss if in SERVE_READY,
+   * or strikes if already tossed).
+   */
+  launchInstantServe(
+    ball: BallState,
+    paddleVelX = 0,
+    paddleVelY = 1.2,
+  ): { served: boolean; tossed?: boolean; perfect?: boolean; impactSpeed: number; tangentialSpeed: number } {
+    if (this.phase === 'SERVE_READY' && this.server === 'player') {
+      const tossed = this.triggerPlayerToss(ball, ball.pos.x, ball.pos.z);
+      return { served: false, tossed, impactSpeed: 0, tangentialSpeed: 0 };
+    }
+    if (this.isTossStrikeWindowOpen()) {
+      return this.executePlayerServe(ball, paddleVelX, paddleVelY, -4.8, this.isPerfectTossWindow());
+    }
+    return { served: false, impactSpeed: 0, tangentialSpeed: 0 };
+  }
+
+  private executePlayerServe(
+    ball: BallState,
+    vxPad: number,
+    vyPad: number,
+    vzPad: number,
+    isPerfect = false,
+  ): { served: boolean; perfect: boolean; impactSpeed: number; tangentialSpeed: number } {
+    const spinX = Math.max(-75, Math.min(60, -vyPad * 12));
+    const spinY = Math.max(-85, Math.min(85, vxPad * 14));
+    const spin = { x: spinX, y: spinY, z: 0 };
+
+    const targetX = Math.max(
+      -TABLE_HALF_WIDTH * 0.74,
+      Math.min(TABLE_HALF_WIDTH * 0.74, ball.pos.x * 0.35 + vxPad * 0.14),
+    );
+    const power = Math.max(0, Math.min(1, (Math.hypot(vxPad, vyPad, vzPad) - 1.5) / 6.5));
+    const targetZ = isPerfect ? -0.96 - power * 0.22 : -0.66 - power * 0.32;
+
+    const startPos = { x: ball.pos.x, y: Math.max(0.95, ball.pos.y), z: ball.pos.z };
+    if (this.simplifiedServe) {
+      // Relaxed readable serve speed; PERFECT timing adds an exhilarating speed burst!
+      const flightTime = isPerfect ? Math.max(0.38, 0.48 - power * 0.08) : 0.62 - power * 0.12;
+      ball.vel = solveShotVelocity(startPos, targetX, targetZ, spin, flightTime, isPerfect ? 0.075 : 0.105);
+    } else {
+      ball.vel = solveServeVelocity(startPos, 0.65, targetX, targetZ, spin);
+    }
+
+    ball.pos = startPos;
+    ball.spin = spin;
+    ball.active = true;
+    ball.lastHitBy = 'player';
+    ball.bouncesOnPlayer = 0;
+    ball.bouncesOnAI = 0;
+    ball.hitNet = false;
+    ball.isServeBall = true;
+    ball.isPerfectServe = isPerfect;
+    ball.isFeverShot = false;
+
+    this.phase = 'SERVE_IN_FLIGHT';
+    this.phaseTimer = 0;
+    this.rallyHits = 1;
+
+    return {
+      served: true,
+      perfect: isPerfect,
+      impactSpeed: Math.max(isPerfect ? 9.5 : 4.8, Math.abs(vzPad) * 1.05 + 2.0),
+      tangentialSpeed: Math.hypot(vxPad, vyPad),
+    };
+  }
+
+  /**
    * Directly launches an AI serve transition into SERVE_IN_FLIGHT.
    */
   markAIServeLaunched(): void {
@@ -239,33 +289,39 @@ export class MatchMode {
   /**
    * Updates timers and returns true when AI should launch its serve.
    */
-  tick(dt: number, ball: BallState): { requestAIServe: boolean } {
+  tick(dt: number, ball: BallState, playerPaddleX = 0): { requestAIServe: boolean } {
     this.phaseTimer += dt;
     let requestAIServe = false;
 
     if (this.phase === 'SERVE_READY') {
       if (this.server === 'player') {
-        this.parkBallForPlayerServe(ball);
+        this.parkBallForPlayerServe(ball, playerPaddleX);
       } else {
         ball.active = false;
-        if (this.phaseTimer >= 0.95) {
+        if (this.phaseTimer >= 0.85) {
           requestAIServe = true;
         }
       }
     } else if (this.phase === 'SERVE_TOSS') {
       if (ball.pos.y > this.tossHeightPeak) this.tossHeightPeak = ball.pos.y;
       // Generous toss window so player can strike cleanly at peak or falling phase
-      if (this.phaseTimer > 1.85 || ball.pos.y < 0.70) {
+      if (this.phaseTimer > 1.85 || ball.pos.y < 0.72) {
         this.phase = 'SERVE_READY';
         this.phaseTimer = 0;
+        ball.active = false;
+        this.callbacks.onCallout?.({
+          text: '球落地了',
+          subtext: '请重新抛球发球',
+          tone: 'info',
+          durationMs: 850,
+        });
       }
     } else if (this.phase === 'POINT_END') {
-      if (this.phaseTimer >= 1.35) {
+      if (this.phaseTimer >= 1.25) {
         this.phase = 'SERVE_READY';
         this.phaseTimer = 0;
       }
     } else if (this.phase === 'RALLY' || this.phase === 'SERVE_IN_FLIGHT') {
-      // Safety stall timeout (in case ball stops moving somewhere weird)
       if (this.phaseTimer > 8.5) {
         this.awardPoint(ball.lastHitBy === 'player' ? 'ai' : 'player', '回合超时');
       }
@@ -275,7 +331,7 @@ export class MatchMode {
   }
 
   /**
-   * Processes physics collision events according to ITTF rules.
+   * Processes physics collision events according to table-tennis rules.
    */
   handleCollisionEvent(ev: CollisionEvent, ball: BallState): void {
     if (this.phase === 'POINT_END' || this.phase === 'MATCH_OVER' || this.phase === 'SERVE_READY') {
@@ -295,7 +351,6 @@ export class MatchMode {
       }
 
       if (this.phase === 'SERVE_IN_FLIGHT') {
-        // Receiver hit the serve — check whether it legally bounced on receiver's side first
         if (ev.owner !== this.server) {
           this.phase = 'RALLY';
           this.phaseTimer = 0;
@@ -308,12 +363,11 @@ export class MatchMode {
       }
 
       if (this.phase === 'RALLY') {
-        // Reset opponent bounce counters on clean return
         ball.bouncesOnPlayer = 0;
         ball.bouncesOnAI = 0;
         this.phaseTimer = 0;
         this.rallyHits += 1;
-        if (ev.impactSpeed > 13.5) {
+        if (ev.impactSpeed > 13.0) {
           this.callbacks.onCallout?.({
             text: 'PERFECT SMASH!',
             subtext: `${Math.round(ev.impactSpeed * 3.6)} km/h`,
@@ -328,7 +382,7 @@ export class MatchMode {
     if (ev.type === 'table_edge') {
       this.callbacks.onCallout?.({
         text: '擦边球!',
-        subtext: 'EDGE BALL',
+        subtext: 'LUCKY EDGE!',
         tone: 'gold',
         durationMs: 900,
       });
@@ -338,7 +392,6 @@ export class MatchMode {
       const side: 'player' | 'ai' = ev.point.z >= 0 ? 'player' : 'ai';
 
       if (this.phase === 'SERVE_IN_FLIGHT') {
-        // If serve clipped the net cord and landed cleanly on receiver's side -> LET!
         if (ball.hitNet && side !== this.server) {
           this.triggerLetServe(ball);
           return;
@@ -405,14 +458,14 @@ export class MatchMode {
     this.phaseTimer = 0;
     this.callbacks.onCallout?.({
       text: '擦网重发 LET',
-      subtext: '重新发球',
+      subtext: '重新抛球发球',
       tone: 'warn',
       durationMs: 1100,
     });
   }
 
   /**
-   * Awards a point, rotates server per ITTF rules, and checks Deuce / match end.
+   * Awards a point, rotates server, and checks Deuce / match end.
    */
   awardPoint(winner: 'player' | 'ai', reason?: string): void {
     if (this.phase === 'POINT_END' || this.phase === 'MATCH_OVER') return;
@@ -426,7 +479,6 @@ export class MatchMode {
 
     this.callbacks.onPointResult?.(winner, this.rallyHits);
 
-    // Check match victory (first to targetPoints with >= 2 point lead)
     const pWin = this.playerScore >= this.targetPoints && this.playerScore - this.aiScore >= 2;
     const aWin = this.aiScore >= this.targetPoints && this.aiScore - this.playerScore >= 2;
 
@@ -444,7 +496,6 @@ export class MatchMode {
       return;
     }
 
-    // Rotate serve: every 2 points normally; every 1 point in Deuce
     const total = this.playerScore + this.aiScore;
     const deucePt = this.targetPoints - 1;
     if (this.getIsDeuce()) {

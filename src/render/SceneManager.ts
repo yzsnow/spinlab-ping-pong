@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { TableTheme } from '../types';
+import type { CameraViewId, TableTheme } from '../types';
 import {
   NET_HALF_WIDTH,
   NET_HEIGHT,
@@ -10,49 +10,130 @@ import {
 } from '../physics/constants';
 import { TABLE_THEMES } from '../progression/catalog';
 
-/**
- * Pure camera framing math (exported for deterministic Portrait/Landscape FOV unit tests).
- * Guarantees that the entire table width (+ sidelines, |x| <= 1.02m at z = 1.42m)
- * fits comfortably inside narrow vertical smartphone screens (e.g. 390x844, aspect 0.46)
- * as well as widescreen desktop monitors.
- */
-export function computeResponsiveCameraRig(width: number, height: number): {
-  aspect: number;
-  fov: number;
+export interface CameraViewPreset {
+  id: CameraViewId;
+  label: string;
+  camX: number;
   camY: number;
   camZ: number;
+  lookAtX: number;
+  lookAtY: number;
+  lookAtZ: number;
+  fov: number;
+  followBallX: number;
+}
+
+export const CAMERA_VIEW_PRESETS: Record<CameraViewId, CameraViewPreset> = {
+  standard: {
+    id: 'standard',
+    label: '标准后视',
+    camX: 0,
+    camY: 1.62,
+    camZ: 2.76,
+    lookAtX: 0,
+    lookAtY: 0.82,
+    lookAtZ: -0.34,
+    fov: 46,
+    followBallX: 0.14,
+  },
+  low: {
+    id: 'low',
+    label: '低机位沉浸',
+    camX: 0,
+    camY: 1.24,
+    camZ: 2.38,
+    lookAtX: 0,
+    lookAtY: 0.88,
+    lookAtZ: -0.45,
+    fov: 50,
+    followBallX: 0.18,
+  },
+  high: {
+    id: 'high',
+    label: '高空俯视',
+    camX: 0,
+    camY: 2.28,
+    camZ: 2.52,
+    lookAtX: 0,
+    lookAtY: 0.76,
+    lookAtZ: -0.18,
+    fov: 45,
+    followBallX: 0.10,
+  },
+  broadcast: {
+    id: 'broadcast',
+    label: '侧斜转播',
+    camX: 1.05,
+    camY: 1.72,
+    camZ: 2.56,
+    lookAtX: 0.04,
+    lookAtY: 0.82,
+    lookAtZ: -0.22,
+    fov: 46,
+    followBallX: 0.12,
+  },
+};
+
+/**
+ * Pure camera framing math (exported for deterministic viewport FOV unit tests).
+ */
+export function computeResponsiveCameraRig(
+  width: number,
+  height: number,
+  view: CameraViewId = 'standard',
+): {
+  aspect: number;
+  fov: number;
+  camX: number;
+  camY: number;
+  camZ: number;
+  lookAtX: number;
   lookAtY: number;
   lookAtZ: number;
   fogDensity: number;
+  followBallX: number;
 } {
   const aspect = Math.max(0.32, width / Math.max(1, height));
+  const preset = CAMERA_VIEW_PRESETS[view] ?? CAMERA_VIEW_PRESETS.standard;
 
   if (aspect >= 1.1) {
     return {
       aspect,
-      fov: 46,
-      camY: 1.62,
-      camZ: 2.76,
-      lookAtY: 0.82,
-      lookAtZ: -0.34,
+      fov: preset.fov,
+      camX: preset.camX,
+      camY: preset.camY,
+      camZ: preset.camZ,
+      lookAtX: preset.lookAtX,
+      lookAtY: preset.lookAtY,
+      lookAtZ: preset.lookAtZ,
       fogDensity: 0.082,
+      followBallX: preset.followBallX,
     };
   }
 
-  // Portrait / narrow mobile viewport: widen vertical FOV smoothly and pull camera back
-  // using exact trigonometry so horizontal half-span at z = 1.42m is always >= 1.04m!
-  const fov = THREE.MathUtils.clamp(46 + (1.1 - aspect) * 30, 46, 66);
+  const fov = THREE.MathUtils.clamp(preset.fov + (1.1 - aspect) * 30, preset.fov, 66);
   const tanHalfV = Math.tan(THREE.MathUtils.degToRad(fov * 0.5));
   const tanHalfH = Math.max(0.16, tanHalfV * aspect);
   const minDeltaZ = 1.04 / tanHalfH;
-  const camZ = Math.max(2.76, 1.42 + minDeltaZ);
-  const extraZ = camZ - 2.76;
-  const camY = 1.62 + extraZ * 0.37;
-  const lookAtY = THREE.MathUtils.clamp(0.82 - extraZ * 0.03, 0.72, 0.82);
-  const lookAtZ = THREE.MathUtils.clamp(-0.34 + extraZ * 0.08, -0.34, -0.10);
-  const fogDensity = 0.082 * (2.76 / camZ);
+  const camZ = Math.max(preset.camZ, 1.42 + minDeltaZ);
+  const extraZ = camZ - preset.camZ;
+  const camY = preset.camY + extraZ * 0.37;
+  const lookAtY = THREE.MathUtils.clamp(preset.lookAtY - extraZ * 0.03, 0.72, preset.lookAtY);
+  const lookAtZ = THREE.MathUtils.clamp(preset.lookAtZ + extraZ * 0.08, preset.lookAtZ, -0.10);
+  const fogDensity = 0.082 * (preset.camZ / camZ);
 
-  return { aspect, fov, camY, camZ, lookAtY, lookAtZ, fogDensity };
+  return {
+    aspect,
+    fov,
+    camX: preset.camX,
+    camY,
+    camZ,
+    lookAtX: preset.lookAtX,
+    lookAtY,
+    lookAtZ,
+    fogDensity,
+    followBallX: preset.followBallX,
+  };
 }
 
 export class SceneManager {
@@ -60,9 +141,13 @@ export class SceneManager {
   public readonly scene: THREE.Scene;
   public readonly camera: THREE.PerspectiveCamera;
 
+  private currentView: CameraViewId = 'standard';
   private baseCamPos = new THREE.Vector3(0, 1.62, 2.76);
-  private lookAtY = 0.82;
-  private lookAtZ = -0.34;
+  private targetCamPos = new THREE.Vector3(0, 1.62, 2.76);
+  private currentLookAt = new THREE.Vector3(0, 0.82, -0.34);
+  private targetLookAt = new THREE.Vector3(0, 0.82, -0.34);
+  private targetFov = 46;
+  private followBallX = 0.14;
   private camShake = 0;
   private raycaster = new THREE.Raycaster();
   private ndcVec = new THREE.Vector2();
@@ -110,25 +195,49 @@ export class SceneManager {
     window.addEventListener('resize', this.resizeHandler);
   }
 
+  setCameraView(view: CameraViewId, immediate = false): void {
+    this.currentView = view;
+    const w = this.container.clientWidth || window.innerWidth;
+    const h = Math.max(1, this.container.clientHeight || window.innerHeight);
+    const rig = computeResponsiveCameraRig(w, h, view);
+    this.targetCamPos.set(rig.camX, rig.camY, rig.camZ);
+    this.targetLookAt.set(rig.lookAtX, rig.lookAtY, rig.lookAtZ);
+    this.targetFov = rig.fov;
+    this.followBallX = rig.followBallX;
+    if (this.scene.fog instanceof THREE.FogExp2) {
+      this.scene.fog.density = rig.fogDensity;
+    }
+    if (immediate) {
+      this.baseCamPos.copy(this.targetCamPos);
+      this.currentLookAt.copy(this.targetLookAt);
+      this.camera.fov = this.targetFov;
+      this.camera.updateProjectionMatrix();
+      this.camera.position.copy(this.baseCamPos);
+      this.camera.lookAt(this.currentLookAt);
+    }
+  }
+
   private updateViewportAndProjection(): void {
     const w = this.container.clientWidth || window.innerWidth;
     const h = Math.max(1, this.container.clientHeight || window.innerHeight);
-    const rig = computeResponsiveCameraRig(w, h);
+    const rig = computeResponsiveCameraRig(w, h, this.currentView);
 
     this.camera.aspect = rig.aspect;
+    this.targetFov = rig.fov;
     this.camera.fov = rig.fov;
     this.camera.updateProjectionMatrix();
 
-    this.baseCamPos.y = rig.camY;
-    this.baseCamPos.z = rig.camZ;
-    this.lookAtY = rig.lookAtY;
-    this.lookAtZ = rig.lookAtZ;
+    this.targetCamPos.set(rig.camX, rig.camY, rig.camZ);
+    this.targetLookAt.set(rig.lookAtX, rig.lookAtY, rig.lookAtZ);
+    this.followBallX = rig.followBallX;
+    this.baseCamPos.copy(this.targetCamPos);
+    this.currentLookAt.copy(this.targetLookAt);
     if (this.scene.fog instanceof THREE.FogExp2) {
       this.scene.fog.density = rig.fogDensity;
     }
 
-    this.camera.position.set(this.baseCamPos.x, this.baseCamPos.y, this.baseCamPos.z);
-    this.camera.lookAt(this.baseCamPos.x * 0.28, this.lookAtY, this.lookAtZ);
+    this.camera.position.copy(this.baseCamPos);
+    this.camera.lookAt(this.currentLookAt);
     this.renderer.setSize(w, h);
   }
 
@@ -412,15 +521,28 @@ export class SceneManager {
   }
 
   updateCamera(dt: number, ballX: number): void {
-    const targetX = THREE.MathUtils.clamp(ballX * 0.14, -0.18, 0.18);
-    this.baseCamPos.x += (targetX - this.baseCamPos.x) * Math.min(1, dt * 4.5);
+    const smooth = Math.min(1, dt * 6.0);
+    const ballOffset = THREE.MathUtils.clamp(ballX * this.followBallX, -0.18, 0.18);
+    this.baseCamPos.x += (this.targetCamPos.x + ballOffset - this.baseCamPos.x) * smooth;
+    this.baseCamPos.y += (this.targetCamPos.y - this.baseCamPos.y) * smooth;
+    this.baseCamPos.z += (this.targetCamPos.z - this.baseCamPos.z) * smooth;
+
+    const lookX = this.targetLookAt.x + ballOffset * 0.28;
+    this.currentLookAt.x += (lookX - this.currentLookAt.x) * smooth;
+    this.currentLookAt.y += (this.targetLookAt.y - this.currentLookAt.y) * smooth;
+    this.currentLookAt.z += (this.targetLookAt.z - this.currentLookAt.z) * smooth;
+
+    if (Math.abs(this.camera.fov - this.targetFov) > 0.05) {
+      this.camera.fov += (this.targetFov - this.camera.fov) * smooth;
+      this.camera.updateProjectionMatrix();
+    }
 
     this.camShake = Math.max(0, this.camShake - dt * 0.28);
     const sx = (Math.random() - 0.5) * 2 * this.camShake;
     const sy = (Math.random() - 0.5) * 2 * this.camShake;
 
     this.camera.position.set(this.baseCamPos.x + sx, this.baseCamPos.y + sy, this.baseCamPos.z);
-    this.camera.lookAt(this.baseCamPos.x * 0.28, this.lookAtY, this.lookAtZ);
+    this.camera.lookAt(this.currentLookAt);
   }
 
   render(): void {

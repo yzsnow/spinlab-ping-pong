@@ -4,12 +4,12 @@ export interface CalibrationProfile {
   neutralScale: number;
 }
 
-const STORAGE_KEY = 'spinlab_pp_calibration_v1';
+const STORAGE_KEY = 'spinlab_pp_calibration_v2';
 
 const DEFAULT_CALIBRATION: CalibrationProfile = {
   centerX: 0.5,
-  centerY: 0.62,
-  neutralScale: 0.175,
+  centerY: 0.52,
+  neutralScale: 0.14,
 };
 
 interface Sample {

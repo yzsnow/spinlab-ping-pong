@@ -15,40 +15,40 @@ interface AIProfile {
 
 const AI_PROFILES: Record<AIDifficulty, AIProfile> = {
   rookie: {
-    maxSpeed: 1.45,
-    reactionDelaySec: 0.30,
+    maxSpeed: 1.32,
+    reactionDelaySec: 0.34,
     aimError: 0.16,
-    baseReturnSpeed: 4.8,
+    baseReturnSpeed: 4.2,
     smashChance: 0.02,
     spinBias: 0.15,
-    reachX: 0.58,
+    reachX: 0.56,
   },
   club: {
-    maxSpeed: 2.25,
-    reactionDelaySec: 0.19,
+    maxSpeed: 2.02,
+    reactionDelaySec: 0.22,
     aimError: 0.09,
-    baseReturnSpeed: 6.2,
-    smashChance: 0.15,
+    baseReturnSpeed: 5.3,
+    smashChance: 0.12,
     spinBias: 0.45,
-    reachX: 0.78,
+    reachX: 0.76,
   },
   pro: {
-    maxSpeed: 3.85,
-    reactionDelaySec: 0.08,
+    maxSpeed: 3.35,
+    reactionDelaySec: 0.10,
     aimError: 0.045,
-    baseReturnSpeed: 8.2,
-    smashChance: 0.40,
+    baseReturnSpeed: 6.8,
+    smashChance: 0.32,
     spinBias: 0.75,
-    reachX: 1.05,
+    reachX: 1.0,
   },
   legend: {
-    maxSpeed: 5.2,
-    reactionDelaySec: 0.03,
-    aimError: 0.018,
-    baseReturnSpeed: 10.6,
-    smashChance: 0.65,
+    maxSpeed: 4.45,
+    reactionDelaySec: 0.045,
+    aimError: 0.02,
+    baseReturnSpeed: 8.6,
+    smashChance: 0.52,
     spinBias: 1.0,
-    reachX: 1.22,
+    reachX: 1.18,
   },
 };
 
@@ -109,18 +109,15 @@ export class AIOpponent {
     const targetX = (Math.random() - 0.5) * TABLE_HALF_WIDTH * 1.1;
     const targetZ = 0.62 + Math.random() * 0.34; // Always lands safely in-bounds on player side
 
-    // Choose spin FIRST, then solve exact serve velocity under real aerodynamics
+    // Choose playful visual spin flair (light enough to keep rallies lively and fun!)
     const spinChoice = Math.random();
     let spin = { x: 0, y: 0, z: 0 };
-    if (spinChoice < 0.45) {
-      // Backspin serve (moving toward +Z -> backspin has spin.x < 0)
-      spin = { x: -55 - profile.spinBias * 45, y: (Math.random() - 0.5) * 35, z: 0 };
-    } else if (spinChoice < 0.8) {
-      // Topspin serve
-      spin = { x: 50 + profile.spinBias * 50, y: (Math.random() - 0.5) * 40, z: 0 };
+    if (spinChoice < 0.4) {
+      spin = { x: -30 - profile.spinBias * 24, y: (Math.random() - 0.5) * 24, z: 0 };
+    } else if (spinChoice < 0.78) {
+      spin = { x: 28 + profile.spinBias * 28, y: (Math.random() - 0.5) * 26, z: 0 };
     } else {
-      // Sidespin serve
-      spin = { x: 10, y: (Math.random() > 0.5 ? 1 : -1) * (75 + profile.spinBias * 45), z: 0 };
+      spin = { x: 8, y: (Math.random() > 0.5 ? 1 : -1) * (45 + profile.spinBias * 28), z: 0 };
     }
 
     const startPos = { x: startX, y: 1.04, z: -1.28 };
@@ -152,44 +149,42 @@ export class AIOpponent {
     const targetZ = 0.56 + Math.random() * 0.44; // Safe in-bounds landing zone on player half
 
     const isHighBall = ball.pos.y > 1.14 && Math.random() < profile.smashChance;
-    const spinStrength = (42 + profile.spinBias * 95) * (0.75 + Math.random() * 0.45);
+    const spinStrength = (26 + profile.spinBias * 52) * (0.75 + Math.random() * 0.45);
     let spin = { x: 0, y: 0, z: 0 };
     if (this.spinStyle === 'chopper') {
-      // Heavy floating backspin slice specialist!
-      spin = { x: -85 - Math.random() * 65, y: (Math.random() - 0.5) * 40, z: 0 };
+      spin = { x: -48 - Math.random() * 32, y: (Math.random() - 0.5) * 25, z: 0 };
     } else if (this.spinStyle === 'sidespin') {
-      // Wide lateral curving sidespin magician!
       const dir = Math.random() > 0.5 ? 1 : -1;
-      spin = { x: 35, y: dir * (115 + Math.random() * 60), z: 0 };
+      spin = { x: 20, y: dir * (68 + Math.random() * 36), z: 0 };
     } else if (this.spinStyle === 'fast_drive') {
-      spin = { x: 45 + Math.random() * 30, y: (Math.random() - 0.5) * 25, z: 0 };
+      spin = { x: 28 + Math.random() * 20, y: (Math.random() - 0.5) * 18, z: 0 };
     } else if (this.spinStyle === 'loop_king') {
-      spin = { x: 135 + Math.random() * 65, y: (Math.random() - 0.5) * 75, z: 0 };
+      spin = { x: 75 + Math.random() * 36, y: (Math.random() - 0.5) * 45, z: 0 };
     } else if (isHighBall) {
-      spin = { x: 35, y: 0, z: 0 };
+      spin = { x: 24, y: 0, z: 0 };
     } else if (Math.random() < 0.75) {
-      // Toward player (+Z): topspin has spin.x > 0
-      spin = { x: spinStrength, y: (Math.random() - 0.5) * 35, z: 0 };
+      spin = { x: spinStrength, y: (Math.random() - 0.5) * 24, z: 0 };
     } else {
-      spin = { x: -spinStrength * 0.6, y: (Math.random() - 0.5) * 50, z: 0 };
+      spin = { x: -spinStrength * 0.5, y: (Math.random() - 0.5) * 32, z: 0 };
     }
 
     let baseFlight =
       difficulty === 'rookie'
-        ? 0.78
+        ? 0.94
         : difficulty === 'club'
-          ? 0.66
+          ? 0.79
           : difficulty === 'pro'
-            ? 0.52
-            : 0.43;
-    if (this.spinStyle === 'fast_drive') baseFlight *= 0.86;
+            ? 0.65
+            : 0.54;
+    if (this.spinStyle === 'fast_drive') baseFlight *= 0.88;
     if (this.spinStyle === 'chopper') baseFlight *= 1.12;
-    const flightTime = isHighBall ? baseFlight * 0.82 : baseFlight * (0.94 + Math.random() * 0.12);
-    const clearance = difficulty === 'rookie' || difficulty === 'club' ? 0.105 : isHighBall ? 0.055 : 0.085;
+    const flightTime = isHighBall ? baseFlight * 0.85 : baseFlight * (0.94 + Math.random() * 0.12);
+    const clearance = difficulty === 'rookie' || difficulty === 'club' ? 0.115 : isHighBall ? 0.065 : 0.095;
 
     ball.vel = solveShotVelocity(ball.pos, targetX, targetZ, spin, flightTime, clearance);
     ball.spin = spin;
     ball.isFeverShot = false;
+    ball.isPerfectServe = false;
     this.swingImpulseTimer = 0.14;
   }
 
