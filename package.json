@@ -10,9 +10,8 @@
     "preview": "vite preview --port 4173 --host",
     "test": "vitest run",
     "icons": "node scripts/generate-icons.mjs",
-    "cap:sync": "pnpm build && cap sync android && cap copy ios",
-    "cap:android": "cap open android",
-    "cap:ios": "cap open ios"
+    "cap:sync": "pnpm build && cap sync android",
+    "cap:android": "cap open android"
   },
   "dependencies": {
     "@capacitor/app": "^9.0.3",
@@ -25,7 +24,6 @@
   "devDependencies": {
     "@capacitor/android": "^9.2.1",
     "@capacitor/cli": "^9.2.1",
-    "@capacitor/ios": "^9.2.1",
     "@types/three": "^0.175.0",
     "@vitejs/plugin-basic-ssl": "^2.3.0",
     "typescript": "^5.8.3",

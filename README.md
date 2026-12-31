@@ -1,4 +1,4 @@
-# SpinLab 乒乓球 · 3D 体感真实物理竞技 (Web / PWA / Android / iOS)
+# SpinLab 乒乓球 · 3D 体感真实物理竞技 (Web / PWA / Android)
 
 一款具备 **480Hz 国际乒联级空气动力学物理引擎**、可直接上架的跨平台 3D 乒乓球游戏，同时面向 **电脑端（摄像头 AI 隔空体感 + 鼠标）** 与 **手机端（单手竖屏/横屏触屏搓旋 + 陀螺仪握持挥拍 + 前置摄像头体感）** 打造。
 
@@ -57,9 +57,6 @@ pnpm build
   ```
 - **Android Studio 打开调试**：运行 `pnpm cap:sync` 后使用 Android Studio 打开 `android/` 目录直接连接手机运行。
 - **GitHub Actions 云端免环境自动编译 APK**：推送代码到 GitHub，`.github/workflows/build-android.yml` 会自动编译并在 Actions Artifacts 中输出可直接安装到手机的 `app-debug.apk` 与 `app-release.aab`。
-
-### 方式三：编译原生 iOS App（App Store 上架）
-在 macOS 上执行 `pnpm build && npx cap sync ios && npx cap open ios`，在 Xcode 中配置签名团队即可真机运行与归档上架（`ios/App/App/Info.plist` 已配置好中英文摄像头与动作传感器权限说明及 1024×1024 无透明通道图标）。
 
 ## 上架合规材料
 - 隐私政策页面：`public/privacy-policy.html`（游戏大厅与指南弹窗内置直达链接）

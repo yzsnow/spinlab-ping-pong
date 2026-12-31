@@ -228,7 +228,7 @@ for (const t of targets) {
   console.log(`Generated public/icons/${t.file} (${png.length} bytes)`);
 }
 
-// Generate Native Android mipmap icons & iOS 1024x1024 opaque App Store icon if folders exist
+// Generate Native Android mipmap icons if folder exists
 const androidRes = path.join(root, 'android', 'app', 'src', 'main', 'res');
 if (fs.existsSync(androidRes)) {
   const densities = [
@@ -248,14 +248,6 @@ if (fs.existsSync(androidRes)) {
     fs.writeFileSync(path.join(targetDir, 'ic_launcher_foreground.png'), fgPng);
   }
   console.log('Synced branded Android mipmap launcher icons');
-}
-
-const iosAppIconDir = path.join(root, 'ios', 'App', 'App', 'Assets.xcassets', 'AppIcon.appiconset');
-if (fs.existsSync(iosAppIconDir)) {
-  // Opaque full-bleed 1024x1024 icon (Apple App Store requires zero transparency)
-  const ios1024 = renderIcon(1024, true);
-  fs.writeFileSync(path.join(iosAppIconDir, 'AppIcon-512@2x.png'), ios1024);
-  console.log(`Synced branded iOS 1024x1024 AppIcon-512@2x.png (${ios1024.length} bytes)`);
 }
 
 const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
