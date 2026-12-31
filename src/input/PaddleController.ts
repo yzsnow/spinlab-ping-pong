@@ -1,4 +1,12 @@
-import type { AssistLevel, BallState, ControlMode, Handedness, PaddleState, Vec3 } from '../types';
+import type {
+  AssistLevel,
+  BallState,
+  ControlMode,
+  Handedness,
+  PaddleState,
+  ServeSpinKey,
+  Vec3,
+} from '../types';
 import { PADDLE_RADIUS, PLAYER_BOUNDS } from '../physics/constants';
 import { vec3Clone, vec3Copy, vec3Normalize } from '../physics/BallPhysics';
 import type { PredictedIntercept } from '../physics/TrajectoryPredictor';
@@ -32,6 +40,9 @@ export class PaddleController {
   private mouseLeftDown = false;
   private swingTimer = 0;
   private pendingServe = false;
+  private pendingHighToss = false;
+  private spaceDownAtSec: number | null = null;
+  private heldKeys = new Set<string>();
   private domElement: HTMLElement | null = null;
   private cleanupListeners: Array<() => void> = [];
 
@@ -85,13 +96,38 @@ export class PaddleController {
     };
 
     const onKeyDown = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'BUTTON' || tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
+
+      this.heldKeys.add(e.code);
+
       if (e.code === 'Space') {
-        const tag = (e.target as HTMLElement | null)?.tagName;
-        if (tag !== 'BUTTON' && tag !== 'INPUT' && tag !== 'SELECT') {
-          e.preventDefault();
+        e.preventDefault();
+        if (!e.repeat && this.spaceDownAtSec === null) {
+          this.spaceDownAtSec = performance.now() / 1000;
+        } else if (this.spaceDownAtSec !== null && performance.now() / 1000 - this.spaceDownAtSec >= 0.60) {
+          // Auto-release high toss when held continuously >= 0.60s
+          this.spaceDownAtSec = null;
           this.pendingServe = true;
+          this.pendingHighToss = true;
         }
       }
+    };
+
+    const onKeyUp = (e: KeyboardEvent) => {
+      this.heldKeys.delete(e.code);
+      if (e.code === 'Space' && this.spaceDownAtSec !== null) {
+        const holdSec = performance.now() / 1000 - this.spaceDownAtSec;
+        this.spaceDownAtSec = null;
+        this.pendingServe = true;
+        this.pendingHighToss = holdSec >= 0.24;
+      }
+    };
+
+    const onBlur = () => {
+      this.heldKeys.clear();
+      this.spaceDownAtSec = null;
+      this.mouseLeftDown = false;
     };
 
     el.addEventListener('pointermove', onPointerMove);
@@ -100,6 +136,8 @@ export class PaddleController {
     window.addEventListener('pointercancel', onPointerUp);
     el.addEventListener('contextmenu', onContextMenu);
     window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', onBlur);
 
     this.cleanupListeners = [
       () => el.removeEventListener('pointermove', onPointerMove),
@@ -108,6 +146,8 @@ export class PaddleController {
       () => window.removeEventListener('pointercancel', onPointerUp),
       () => el.removeEventListener('contextmenu', onContextMenu),
       () => window.removeEventListener('keydown', onKeyDown),
+      () => window.removeEventListener('keyup', onKeyUp),
+      () => window.removeEventListener('blur', onBlur),
     ];
   }
 
@@ -131,10 +171,22 @@ export class PaddleController {
     this.mouseLeftDown = leftDown;
   }
 
-  consumeServeTrigger(): boolean {
+  getActiveServeSpinKey(): ServeSpinKey {
+    if (this.heldKeys.has('KeyQ')) return 'side_topspin';
+    if (this.heldKeys.has('KeyE')) return 'side_backspin';
+    if (this.heldKeys.has('KeyW')) return 'topspin';
+    if (this.heldKeys.has('KeyS')) return 'backspin';
+    if (this.heldKeys.has('KeyA')) return 'left_sidespin';
+    if (this.heldKeys.has('KeyD')) return 'right_sidespin';
+    return 'none';
+  }
+
+  consumeServeTrigger(): { triggered: boolean; highToss: boolean } {
     const val = this.pendingServe;
+    const highToss = this.pendingHighToss;
     this.pendingServe = false;
-    return val;
+    this.pendingHighToss = false;
+    return { triggered: val, highToss };
   }
 
   resetFilters(): void {
@@ -165,7 +217,12 @@ export class PaddleController {
       intercept?: PredictedIntercept | null;
       projectPointerToZ?: (ndcX: number, ndcYTopDown: number, planeZ: number) => Vec3;
     },
-  ): { paddle: PaddleState; tossTriggered: boolean; calibrationCompleted: boolean } {
+  ): {
+    paddle: PaddleState;
+    tossTriggered: boolean;
+    highToss: boolean;
+    calibrationCompleted: boolean;
+  } {
     vec3Copy(this.paddle.prevPos, this.paddle.pos);
     vec3Copy(this.paddle.prevNormal, this.paddle.normal);
     this.swingTimer = Math.max(0, this.swingTimer - dt);
@@ -176,6 +233,7 @@ export class PaddleController {
     const projectPointerToZ = options?.projectPointerToZ;
 
     let tossTriggered = false;
+    let highToss = false;
     let calibrationCompleted = false;
 
     if (controlMode === 'camera' && handFrame) {
@@ -339,11 +397,13 @@ export class PaddleController {
       this.coastVel = { x: vx, y: vy, z: vz };
     }
 
-    if (this.consumeServeTrigger()) {
+    const serveTrig = this.consumeServeTrigger();
+    if (serveTrig.triggered) {
       tossTriggered = true;
+      highToss = serveTrig.highToss;
     }
 
-    return { paddle: this.paddle, tossTriggered, calibrationCompleted };
+    return { paddle: this.paddle, tossTriggered, highToss, calibrationCompleted };
   }
 
   private applyVerticalMagnet(

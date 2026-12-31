@@ -258,15 +258,23 @@ export class BallVisuals {
     tossStrikeReady = false,
     isPerfectTossWindow = false,
   ): void {
+    const fade = Math.max(0, Math.min(1, ball.fadeOut ?? 1));
+    this.mesh.visible = (ball.active || isServeReady || isServeToss) && fade > 0.02;
     this.mesh.position.set(ball.pos.x, ball.pos.y, ball.pos.z);
 
     // Skill-ball energy aura (Fever Smash = blazing orange-gold fire; Perfect Serve = electric cyan-gold!)
-    const isFever = Boolean(ball.active && ball.isFeverShot);
-    const isPerfect = Boolean(ball.active && ball.isPerfectServe && !isFever);
+    const isFever = Boolean(ball.active && ball.isFeverShot && fade > 0.25);
+    const isPerfect = Boolean(ball.active && ball.isPerfectServe && !isFever && fade > 0.25);
     const hasSkillAura = isFever || isPerfect;
     this.auraMesh.visible = hasSkillAura;
     this.auraRing.visible = hasSkillAura;
     const ballMat = this.mesh.material as THREE.MeshStandardMaterial;
+    const needFadeTransparent = fade < 0.99;
+    if (ballMat.transparent !== needFadeTransparent) {
+      ballMat.transparent = needFadeTransparent;
+      ballMat.needsUpdate = true;
+    }
+    ballMat.opacity = fade;
 
     if (hasSkillAura) {
       this.auraMesh.position.set(ball.pos.x, ball.pos.y, ball.pos.z);
@@ -376,13 +384,14 @@ export class BallVisuals {
       Math.abs(ball.pos.x) <= TABLE_HALF_WIDTH + 0.08 &&
       Math.abs(ball.pos.z) <= TABLE_HALF_LENGTH + 0.08 &&
       ball.pos.y >= TABLE_HEIGHT - 0.02;
-    this.shadowMesh.visible = overTable;
-    if (overTable) {
+    this.shadowMesh.visible = overTable && this.mesh.visible;
+    if (this.shadowMesh.visible) {
       const h = Math.max(0, ball.pos.y - TABLE_HEIGHT);
       const scale = Math.max(0.55, 1.5 - h * 0.9);
       this.shadowMesh.position.set(ball.pos.x, TABLE_HEIGHT + 0.0025, ball.pos.z);
       this.shadowMesh.scale.set(scale, scale, 1);
-      (this.shadowMesh.material as THREE.MeshBasicMaterial).opacity = Math.max(0.18, 0.85 - h * 0.65);
+      (this.shadowMesh.material as THREE.MeshBasicMaterial).opacity =
+        Math.max(0.18, 0.85 - h * 0.65) * fade;
     }
 
     // Landing prediction ring (independently toggleable in settings!)

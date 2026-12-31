@@ -43,6 +43,7 @@ export interface EngineCallbacks {
   onCallout: (event: CalloutEvent) => void;
   onSettingsChange: (settings: GameSettings) => void;
   onResultSummary: (summary: MatchResultSummary) => void;
+  onCloseResult?: () => void;
 }
 
 export class GameEngine {
@@ -183,7 +184,6 @@ export class GameEngine {
         });
       },
     });
-    this.matchMode.setSimplifiedServe(true);
 
     this.arcadeMode = new ArcadeMode({
       onCallout: (ev) => this.callbacks.onCallout(ev),
@@ -479,15 +479,31 @@ export class GameEngine {
   triggerManualServe(): void {
     this.sound.unlock();
     const pad = this.paddleController.getState();
+    const spinKey = this.paddleController.getActiveServeSpinKey();
     if (this.mode === 'match' || this.mode === 'tour') {
-      if (this.matchMode.phase === 'SERVE_READY' && this.matchMode.server === 'player') {
+      if (this.matchMode.phase === 'MATCH_OVER') {
+        this.callbacks.onCloseResult?.();
+        this.restartCurrentMode();
+      } else if (this.matchMode.phase === 'SERVE_READY' && this.matchMode.server === 'player') {
         if (this.matchMode.triggerPlayerToss(this.ball, pad.pos.x, pad.pos.z)) {
-          this.handleServeTossVisuals();
+          this.handleServeTossVisuals(false);
         }
       } else if (this.matchMode.isTossStrikeWindowOpen()) {
-        const res = this.matchMode.strikeTossedBallNow(this.ball, pad.vel.x, pad.vel.y);
+        const res = this.matchMode.strikeTossedBallNow(
+          this.ball,
+          pad.vel.x,
+          pad.vel.y,
+          this.settings.assistLevel,
+          spinKey,
+          this.settings.controlMode,
+        );
         if (res.served) {
-          this.handleServeLaunchedVisuals(res.impactSpeed, res.tangentialSpeed, res.perfect);
+          this.handleServeLaunchedVisuals(
+            res.impactSpeed,
+            res.tangentialSpeed,
+            res.perfect,
+            res.serveSpinLabel,
+          );
         }
       }
     } else if (this.mode === 'practice') {
@@ -495,9 +511,17 @@ export class GameEngine {
     }
   }
 
-  private handleServeTossVisuals(): void {
+  private handleServeTossVisuals(highToss = false): void {
     this.sound.playBallToss();
-    this.effects.spawnImpactBurst(this.ball.pos, '#38bdf8', 8, 1.6);
+    this.effects.spawnImpactBurst(this.ball.pos, highToss ? '#fbbf24' : '#38bdf8', highToss ? 12 : 8, highToss ? 2.2 : 1.6);
+    if (highToss) {
+      this.callbacks.onCallout({
+        text: '☁️ 高抛发球!',
+        subtext: '旋转增强 1.3× · 绿环瞬间击球',
+        tone: 'info',
+        durationMs: 750,
+      });
+    }
     this.emitHud();
   }
 
@@ -523,6 +547,7 @@ export class GameEngine {
     impactSpeed: number,
     tangentialSpeed: number,
     isPerfect = false,
+    serveSpinLabel: string | null = null,
   ): void {
     this.playerPaddleVis.triggerImpactFlash();
     const kmh = Math.hypot(this.ball.vel.x, this.ball.vel.y, this.ball.vel.z) * 3.6;
@@ -539,7 +564,7 @@ export class GameEngine {
       this.effects.spawnImpactBurst(this.ball.pos, '#38bdf8', 22, 3.8);
       this.sound.playTargetHit(true, 4);
       this.callbacks.onCallout({
-        text: '⚡ PERFECT SERVE!',
+        text: serveSpinLabel ? `⚡ 完美 · ${serveSpinLabel}` : '⚡ PERFECT SERVE!',
         subtext: `完美加速发球 · ${Math.round(kmh)} km/h`,
         tone: 'gold',
         durationMs: 1050,
@@ -547,6 +572,14 @@ export class GameEngine {
     } else {
       this.effects.spawnImpactBurst(this.ball.pos, '#fbbf24', 12, 2.6);
       this.sound.playPaddleHit(impactSpeed, tangentialSpeed);
+      if (serveSpinLabel) {
+        this.callbacks.onCallout({
+          text: serveSpinLabel,
+          subtext: `${Math.round(kmh)} km/h · ${Math.round(revPerSec)} rev/s`,
+          tone: 'info',
+          durationMs: 900,
+        });
+      }
     }
   }
 
@@ -588,7 +621,7 @@ export class GameEngine {
         : null;
 
     // 2. Player paddle state
-    const { paddle: playerPaddle, tossTriggered, calibrationCompleted } =
+    const { paddle: playerPaddle, tossTriggered, highToss, calibrationCompleted } =
       this.paddleController.update(
         nowSec,
         dt,
@@ -619,6 +652,26 @@ export class GameEngine {
 
     // 3. Mode timers, 2-step Toss -> Hit serve & AI update
     if (isMatchLike && !this.paddleController.calibration.isCalibrating()) {
+      // Fade out dead/resting ball after point or match ends
+      if (
+        this.ball.active &&
+        (this.matchMode.phase === 'MATCH_OVER' ||
+          (this.matchMode.phase === 'POINT_END' && this.ball.resting))
+      ) {
+        const nextFade = Math.max(0, (this.ball.fadeOut ?? 1) - dt * 1.8);
+        this.ball.fadeOut = nextFade;
+        if (nextFade <= 0.02) {
+          this.ball.active = false;
+          this.ballVisuals.clearTrail();
+        }
+      }
+
+      if (this.matchMode.phase === 'MATCH_OVER' && tossTriggered) {
+        this.callbacks.onCloseResult?.();
+        this.restartCurrentMode();
+        return;
+      }
+
       const { requestAIServe } = this.matchMode.tick(dt, this.ball, playerPaddle.pos.x);
       if (requestAIServe && this.aiOpponent.performServe(this.ball, aiDiff)) {
         this.matchMode.markAIServeLaunched();
@@ -626,10 +679,19 @@ export class GameEngine {
         this.sound.playPaddleHit(6.5, 4);
       }
 
+      const spinKey = this.paddleController.getActiveServeSpinKey();
       if (this.matchMode.phase === 'SERVE_READY' && this.matchMode.server === 'player') {
         if (tossTriggered) {
-          if (this.matchMode.triggerPlayerToss(this.ball, playerPaddle.pos.x, playerPaddle.pos.z)) {
-            this.handleServeTossVisuals();
+          if (
+            this.matchMode.triggerPlayerToss(
+              this.ball,
+              playerPaddle.pos.x,
+              playerPaddle.pos.z,
+              false,
+              highToss,
+            )
+          ) {
+            this.handleServeTossVisuals(highToss);
           }
         }
       } else if (this.matchMode.phase === 'SERVE_TOSS' && this.matchMode.server === 'player') {
@@ -638,20 +700,31 @@ export class GameEngine {
             this.ball,
             playerPaddle,
             this.settings.assistLevel,
+            spinKey,
+            this.settings.controlMode,
           );
           if (hit.served) {
-            this.handleServeLaunchedVisuals(hit.impactSpeed, hit.tangentialSpeed, hit.perfect);
+            this.handleServeLaunchedVisuals(
+              hit.impactSpeed,
+              hit.tangentialSpeed,
+              hit.perfect,
+              hit.serveSpinLabel,
+            );
           } else if (tossTriggered) {
             const clickHit = this.matchMode.strikeTossedBallNow(
               this.ball,
               playerPaddle.vel.x,
               playerPaddle.vel.y,
+              this.settings.assistLevel,
+              spinKey,
+              this.settings.controlMode,
             );
             if (clickHit.served) {
               this.handleServeLaunchedVisuals(
                 clickHit.impactSpeed,
                 clickHit.tangentialSpeed,
                 clickHit.perfect,
+                clickHit.serveSpinLabel,
               );
             }
           }
@@ -695,7 +768,7 @@ export class GameEngine {
       for (let stepIdx = 0; stepIdx < totalSteps; stepIdx++) {
         this.physicsAccumulator -= FIXED_DT;
 
-        if (!this.ball.active) continue;
+        if (!this.ball.active || this.ball.resting) continue;
 
         const t0 = stepIdx / totalSteps;
         const t1 = (stepIdx + 1) / totalSteps;
@@ -886,6 +959,13 @@ export class GameEngine {
     }
 
     if (ev.type === 'table' || ev.type === 'table_edge') {
+      if (
+        (isMatchLike &&
+          (this.matchMode.phase === 'POINT_END' || this.matchMode.phase === 'MATCH_OVER')) ||
+        ev.impactSpeed < 0.35
+      ) {
+        return;
+      }
       this.sound.playTableBounce(ev.impactSpeed, ev.type === 'table_edge');
       this.effects.spawnTableRipple(ev.point, ev.type === 'table_edge' ? '#f59e0b' : '#93c5fd');
       this.recentLandings.push({

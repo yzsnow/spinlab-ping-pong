@@ -153,6 +153,8 @@ export class ArcadeMode {
     ball.vel = solveShotVelocity(startPos, targetX, targetZ, spin, 0.68, 0.11);
     ball.spin = spin;
     ball.active = true;
+    ball.resting = false;
+    ball.fadeOut = 1;
     ball.lastHitBy = 'launcher';
     ball.bouncesOnPlayer = 0;
     ball.bouncesOnAI = 0;

@@ -100,24 +100,40 @@ export class AIOpponent {
 
   /**
    * Executes a realistic physical serve by launching the ball directly from the AI side
-   * with a clean bounce on the AI half first.
+   * with a clean bounce on the AI half first, using fancy spin based on spinStyle & difficulty.
    */
   performServe(ball: BallState, difficulty: AIDifficulty): boolean {
     if (this.serveCooldown > 0) return false;
     const profile = AI_PROFILES[difficulty];
     const startX = (Math.random() - 0.5) * 0.48;
     const targetX = (Math.random() - 0.5) * TABLE_HALF_WIDTH * 1.1;
-    const targetZ = 0.62 + Math.random() * 0.34; // Always lands safely in-bounds on player side
+    let targetZ = 0.62 + Math.random() * 0.34; // Always lands safely in-bounds on player side
 
-    // Choose playful visual spin flair (light enough to keep rallies lively and fun!)
-    const spinChoice = Math.random();
+    // Fancy serves tailored to AI spinStyle & difficulty
     let spin = { x: 0, y: 0, z: 0 };
-    if (spinChoice < 0.4) {
-      spin = { x: -30 - profile.spinBias * 24, y: (Math.random() - 0.5) * 24, z: 0 };
-    } else if (spinChoice < 0.78) {
-      spin = { x: 28 + profile.spinBias * 28, y: (Math.random() - 0.5) * 26, z: 0 };
+    const strength = 0.72 + profile.spinBias * 0.45;
+    if (this.spinStyle === 'chopper') {
+      spin = { x: -58 * strength, y: (Math.random() - 0.5) * 28, z: 0 };
+      targetZ = 0.52 + Math.random() * 0.24; // Short heavy backspin serve
+    } else if (this.spinStyle === 'sidespin') {
+      const dir = Math.random() > 0.5 ? 1 : -1;
+      spin = { x: (Math.random() - 0.3) * 32, y: dir * 78 * strength, z: 0 };
+    } else if (this.spinStyle === 'loop_king') {
+      const dir = Math.random() > 0.5 ? 1 : -1;
+      spin = { x: 64 * strength, y: dir * 56 * strength, z: 0 };
+      targetZ = 0.76 + Math.random() * 0.26;
+    } else if (this.spinStyle === 'fast_drive') {
+      spin = { x: 46 * strength, y: (Math.random() - 0.5) * 22, z: 0 };
+      targetZ = 0.84 + Math.random() * 0.22;
     } else {
-      spin = { x: 8, y: (Math.random() > 0.5 ? 1 : -1) * (45 + profile.spinBias * 28), z: 0 };
+      const spinChoice = Math.random();
+      if (spinChoice < 0.34) {
+        spin = { x: -38 * strength, y: (Math.random() - 0.5) * 26, z: 0 };
+      } else if (spinChoice < 0.68) {
+        spin = { x: 36 * strength, y: (Math.random() - 0.5) * 26, z: 0 };
+      } else {
+        spin = { x: 10, y: (Math.random() > 0.5 ? 1 : -1) * 62 * strength, z: 0 };
+      }
     }
 
     const startPos = { x: startX, y: 1.04, z: -1.28 };
@@ -126,6 +142,8 @@ export class AIOpponent {
     ball.vel = solveServeVelocity(startPos, ownBounceZ, targetX, targetZ, spin);
     ball.spin = spin;
     ball.active = true;
+    ball.resting = false;
+    ball.fadeOut = 1;
     ball.lastHitBy = 'ai';
     ball.bouncesOnAI = 0;
     ball.bouncesOnPlayer = 0;

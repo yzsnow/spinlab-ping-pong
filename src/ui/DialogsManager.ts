@@ -44,10 +44,19 @@ export class DialogsManager {
       this.profileDialog,
       this.guideDialog,
       this.pauseDialog,
-      this.resultDialog,
     ]) {
       attachDialogLightDismissFallback(dlg);
     }
+
+    // Result dialog cannot be dismissed by backdrop click; Esc returns cleanly to lobby
+    this.resultDialog.addEventListener('cancel', (e) => {
+      e.preventDefault();
+      this.resultDialog.close();
+      callbacks.onReturnLobby();
+    });
+    this.resultDialog.addEventListener('close', () => {
+      this.resultDialog.returnValue = '';
+    });
 
     // When pause dialog is dismissed via Esc or backdrop click, unpause cleanly
     this.pauseDialog.addEventListener('close', () => {
@@ -277,6 +286,19 @@ export class DialogsManager {
 
   isArmoryOpen(): boolean {
     return this.armoryDialog.open;
+  }
+
+  isResultOpen(): boolean {
+    return this.resultDialog.open;
+  }
+
+  closeResult(): void {
+    if (this.resultDialog.open) this.resultDialog.close();
+  }
+
+  triggerResultReplay(): void {
+    if (this.resultDialog.open) this.resultDialog.close();
+    this.callbacks.onResultReplay();
   }
 
   openResult(summary: MatchResultSummary): void {

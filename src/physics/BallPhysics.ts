@@ -150,6 +150,8 @@ export function createBallState(): BallState {
     vel: { x: 0, y: 0, z: 0 },
     spin: { x: 0, y: 0, z: 0 },
     active: false,
+    resting: false,
+    fadeOut: 1,
     lastHitBy: null,
     bouncesOnPlayer: 0,
     bouncesOnAI: 0,

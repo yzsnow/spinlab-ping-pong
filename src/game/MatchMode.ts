@@ -7,8 +7,9 @@ import type {
   MatchPhase,
   MatchSnapshot,
   PaddleState,
+  ServeSpinKey,
 } from '../types';
-import { TABLE_HALF_WIDTH } from '../physics/constants';
+import { TABLE_HALF_LENGTH, TABLE_HALF_WIDTH } from '../physics/constants';
 import { solveServeVelocity, solveShotVelocity } from '../physics/TrajectoryPredictor';
 
 export interface MatchCallbacks {
@@ -37,7 +38,8 @@ export class MatchMode {
 
   private phaseTimer = 0;
   private tossHeightPeak = 0;
-  private simplifiedServe = true;
+  private isHighToss = false;
+  private simplifiedServe = false;
   private callbacks: MatchCallbacks;
 
   constructor(callbacks: MatchCallbacks = {}) {
@@ -63,6 +65,7 @@ export class MatchMode {
     this.phase = 'SERVE_READY';
     this.phaseTimer = 0;
     this.tossHeightPeak = 0;
+    this.isHighToss = false;
   }
 
   getIsDeuce(): boolean {
@@ -83,11 +86,19 @@ export class MatchMode {
   }
 
   /**
-   * Apex sweet-spot window during a player toss (~0.21s..0.46s):
+   * Apex sweet-spot window during a player toss (~0.21s..0.46s normal, 0.30s..0.64s high toss):
    * Hitting the ball while the halo glows bright emerald launches a blazing PERFECT SERVE!
    */
   isPerfectTossWindow(): boolean {
-    return this.phase === 'SERVE_TOSS' && this.server === 'player' && this.phaseTimer >= 0.21 && this.phaseTimer <= 0.46;
+    if (this.phase !== 'SERVE_TOSS' || this.server !== 'player') return false;
+    if (this.isHighToss) {
+      return this.phaseTimer >= 0.30 && this.phaseTimer <= 0.64;
+    }
+    return this.phaseTimer >= 0.21 && this.phaseTimer <= 0.46;
+  }
+
+  getIsHighToss(): boolean {
+    return this.isHighToss;
   }
 
   getSnapshot(controlMode?: ControlMode): MatchSnapshot {
@@ -96,14 +107,14 @@ export class MatchMode {
       if (controlMode === 'camera') {
         servePrompt = '食指向上一挑 / 空格 抛球';
       } else {
-        servePrompt = '单击左键 / 空格 抛球';
+        servePrompt = '单击左键 / 空格 抛球（长按高抛）';
       }
     } else if (this.phase === 'SERVE_TOSS' && this.server === 'player') {
       servePrompt = this.isPerfectTossWindow()
-        ? '⚡ 完美时机！立刻挥拍或点击发球！'
-        : '球已抛起！移动或再点左键击球！';
+        ? '⚡ 完美时机！按住 W/S/A/D/Q/E 选旋转并挥拍/点击！'
+        : '球已抛起！W上旋 S下旋 A/D侧旋 Q/E侧上/下 · 移动或点击发球';
     } else if (this.phase === 'MATCH_OVER') {
-      servePrompt = this.winner === 'player' ? '恭喜获胜！点击查看战绩' : '惜败一局，点击再战！';
+      servePrompt = '点击 / 空格 / 手指上挑 再来一局 · Esc 返回大厅';
     }
 
     return {
@@ -131,6 +142,8 @@ export class MatchMode {
     ball.vel = { x: 0, y: 0, z: 0 };
     ball.spin = { x: 0, y: 0, z: 0 };
     ball.active = false;
+    ball.resting = false;
+    ball.fadeOut = 1;
     ball.lastHitBy = null;
     ball.bouncesOnPlayer = 0;
     ball.bouncesOnAI = 0;
@@ -140,16 +153,25 @@ export class MatchMode {
 
   /**
    * Step 1 of player serve: tosses the ball cleanly upward into the air!
+   * Hold Space >= 0.24s for a high-toss serve with boosted spin!
    */
-  triggerPlayerToss(ball: BallState, paddleX: number, paddleZ = 1.42, centerFallback = false): boolean {
+  triggerPlayerToss(
+    ball: BallState,
+    paddleX: number,
+    paddleZ = 1.42,
+    centerFallback = false,
+    highToss = false,
+  ): boolean {
     if (this.phase !== 'SERVE_READY' || this.server !== 'player') return false;
     const rawX = centerFallback ? 0 : paddleX;
     const serveX = Math.max(-TABLE_HALF_WIDTH * 0.65, Math.min(TABLE_HALF_WIDTH * 0.65, rawX));
     const serveZ = Math.max(1.34, Math.min(1.48, paddleZ - 0.02));
     ball.pos = { x: serveX, y: 0.92, z: serveZ };
-    ball.vel = { x: 0, y: 2.75, z: 0 };
+    ball.vel = { x: 0, y: highToss ? 3.65 : 2.75, z: 0 };
     ball.spin = { x: 0, y: 0, z: 0 };
     ball.active = true;
+    ball.resting = false;
+    ball.fadeOut = 1;
     ball.lastHitBy = null;
     ball.bouncesOnPlayer = 0;
     ball.bouncesOnAI = 0;
@@ -158,6 +180,7 @@ export class MatchMode {
     this.phase = 'SERVE_TOSS';
     this.phaseTimer = 0;
     this.tossHeightPeak = ball.pos.y;
+    this.isHighToss = highToss;
     return true;
   }
 
@@ -169,9 +192,25 @@ export class MatchMode {
     ball: BallState,
     paddle: PaddleState,
     assistLevel: AssistLevel,
-  ): { served: boolean; perfect: boolean; impactSpeed: number; tangentialSpeed: number } {
+    spinKey: ServeSpinKey = 'none',
+    controlMode: ControlMode = 'mouse',
+  ): {
+    served: boolean;
+    perfect: boolean;
+    highToss: boolean;
+    serveSpinLabel: string | null;
+    impactSpeed: number;
+    tangentialSpeed: number;
+  } {
     if (!this.isTossStrikeWindowOpen()) {
-      return { served: false, perfect: false, impactSpeed: 0, tangentialSpeed: 0 };
+      return {
+        served: false,
+        perfect: false,
+        highToss: false,
+        serveSpinLabel: null,
+        impactSpeed: 0,
+        tangentialSpeed: 0,
+      };
     }
 
     const dx = paddle.pos.x - ball.pos.x;
@@ -182,16 +221,39 @@ export class MatchMode {
     const maxZ = 0.28;
 
     if (xyDist > maxXY || Math.abs(dz) > maxZ) {
-      return { served: false, perfect: false, impactSpeed: 0, tangentialSpeed: 0 };
+      return {
+        served: false,
+        perfect: false,
+        highToss: false,
+        serveSpinLabel: null,
+        impactSpeed: 0,
+        tangentialSpeed: 0,
+      };
     }
 
     const planarSpeed = Math.hypot(paddle.vel.x, paddle.vel.y);
     const hasSwing = planarSpeed > 0.35 || paddle.vel.z < -2.2 || this.phaseTimer >= 0.28;
     if (!hasSwing) {
-      return { served: false, perfect: false, impactSpeed: 0, tangentialSpeed: 0 };
+      return {
+        served: false,
+        perfect: false,
+        highToss: false,
+        serveSpinLabel: null,
+        impactSpeed: 0,
+        tangentialSpeed: 0,
+      };
     }
 
-    return this.executePlayerServe(ball, paddle.vel.x, paddle.vel.y, paddle.vel.z, this.isPerfectTossWindow());
+    return this.executePlayerServe(
+      ball,
+      paddle.vel.x,
+      paddle.vel.y,
+      paddle.vel.z,
+      this.isPerfectTossWindow(),
+      assistLevel,
+      spinKey,
+      controlMode,
+    );
   }
 
   /**
@@ -201,11 +263,37 @@ export class MatchMode {
     ball: BallState,
     paddleVelX = 0,
     paddleVelY = 1.2,
-  ): { served: boolean; perfect: boolean; impactSpeed: number; tangentialSpeed: number } {
+    assistLevel: AssistLevel = 'casual',
+    spinKey: ServeSpinKey = 'none',
+    controlMode: ControlMode = 'mouse',
+  ): {
+    served: boolean;
+    perfect: boolean;
+    highToss: boolean;
+    serveSpinLabel: string | null;
+    impactSpeed: number;
+    tangentialSpeed: number;
+  } {
     if (!this.isTossStrikeWindowOpen()) {
-      return { served: false, perfect: false, impactSpeed: 0, tangentialSpeed: 0 };
+      return {
+        served: false,
+        perfect: false,
+        highToss: false,
+        serveSpinLabel: null,
+        impactSpeed: 0,
+        tangentialSpeed: 0,
+      };
     }
-    return this.executePlayerServe(ball, paddleVelX, paddleVelY, -4.8, this.isPerfectTossWindow());
+    return this.executePlayerServe(
+      ball,
+      paddleVelX,
+      paddleVelY,
+      -4.8,
+      this.isPerfectTossWindow(),
+      assistLevel,
+      spinKey,
+      controlMode,
+    );
   }
 
   /**
@@ -227,36 +315,143 @@ export class MatchMode {
     return { served: false, impactSpeed: 0, tangentialSpeed: 0 };
   }
 
+  private resolveServeSpin(
+    spinKey: ServeSpinKey,
+    vxPad: number,
+    vyPad: number,
+    controlMode: ControlMode,
+    isHighToss: boolean,
+  ): { spin: { x: number; y: number; z: number }; label: string | null } {
+    const highBoost = isHighToss ? 1.3 : 1.0;
+    let effectiveKey: ServeSpinKey = spinKey;
+
+    if (effectiveKey === 'none' && controlMode === 'camera') {
+      if (Math.abs(vxPad) > 2.2 && Math.abs(vyPad) > 1.8) {
+        effectiveKey = vyPad > 0 ? 'side_topspin' : 'side_backspin';
+      } else if (Math.abs(vxPad) > 2.5) {
+        effectiveKey = vxPad > 0 ? 'right_sidespin' : 'left_sidespin';
+      } else if (vyPad > 2.4) {
+        effectiveKey = 'topspin';
+      } else if (vyPad < -2.2) {
+        effectiveKey = 'backspin';
+      }
+    }
+
+    let spinX = Math.max(-75, Math.min(60, -vyPad * 12));
+    let spinY = Math.max(-85, Math.min(85, vxPad * 14));
+    let label: string | null = null;
+
+    switch (effectiveKey) {
+      case 'topspin':
+        spinX -= 68;
+        label = '↑ 上旋发球';
+        break;
+      case 'backspin':
+        spinX += 72;
+        label = '↓ 下旋发球';
+        break;
+      case 'left_sidespin':
+        spinY += 86;
+        label = '← 左侧旋发球';
+        break;
+      case 'right_sidespin':
+        spinY -= 86;
+        label = '→ 右侧旋发球';
+        break;
+      case 'side_topspin': {
+        const dir = vxPad >= 0 ? -1 : 1;
+        spinX -= 54;
+        spinY += dir * 74;
+        label = '↗ 侧上旋发球';
+        break;
+      }
+      case 'side_backspin': {
+        const dir = vxPad >= 0 ? -1 : 1;
+        spinX += 58;
+        spinY += dir * 74;
+        label = '↘ 侧下旋发球';
+        break;
+      }
+      default:
+        break;
+    }
+
+    spinX = Math.max(-130, Math.min(130, spinX * highBoost));
+    spinY = Math.max(-130, Math.min(130, spinY * highBoost));
+    if (isHighToss && label) {
+      label = `${label} · 高抛`;
+    } else if (isHighToss) {
+      label = '高抛发球';
+    }
+    return { spin: { x: spinX, y: spinY, z: 0 }, label };
+  }
+
   private executePlayerServe(
     ball: BallState,
     vxPad: number,
     vyPad: number,
     vzPad: number,
     isPerfect = false,
-  ): { served: boolean; perfect: boolean; impactSpeed: number; tangentialSpeed: number } {
-    const spinX = Math.max(-75, Math.min(60, -vyPad * 12));
-    const spinY = Math.max(-85, Math.min(85, vxPad * 14));
-    const spin = { x: spinX, y: spinY, z: 0 };
-
-    const targetX = Math.max(
-      -TABLE_HALF_WIDTH * 0.74,
-      Math.min(TABLE_HALF_WIDTH * 0.74, ball.pos.x * 0.35 + vxPad * 0.14),
+    assistLevel: AssistLevel = 'casual',
+    spinKey: ServeSpinKey = 'none',
+    controlMode: ControlMode = 'mouse',
+  ): {
+    served: boolean;
+    perfect: boolean;
+    highToss: boolean;
+    serveSpinLabel: string | null;
+    impactSpeed: number;
+    tangentialSpeed: number;
+  } {
+    const { spin, label: serveSpinLabel } = this.resolveServeSpin(
+      spinKey,
+      vxPad,
+      vyPad,
+      controlMode,
+      this.isHighToss,
     );
-    const power = Math.max(0, Math.min(1, (Math.hypot(vxPad, vyPad, vzPad) - 1.5) / 6.5));
-    const targetZ = isPerfect ? -0.96 - power * 0.22 : -0.66 - power * 0.32;
 
-    const startPos = { x: ball.pos.x, y: Math.max(0.95, ball.pos.y), z: ball.pos.z };
+    const power = Math.max(0, Math.min(1, (Math.hypot(vxPad, vyPad, vzPad) - 1.5) / 6.5));
+    let targetX = Math.max(
+      -TABLE_HALF_WIDTH * 0.72,
+      Math.min(TABLE_HALF_WIDTH * 0.72, ball.pos.x * 0.35 + vxPad * 0.14),
+    );
+    let targetZ = isPerfect ? -0.94 - power * 0.22 : -0.68 - power * 0.30;
+    const isWildMaxPower = power > 0.88 && assistLevel !== 'casual';
+    let faultNetClip = false;
+
+    if (isWildMaxPower && !isPerfect) {
+      const roll = Math.random();
+      if (roll < 0.06) {
+        targetZ = -TABLE_HALF_LENGTH - 0.18; // Wild long serve fault
+      } else if (roll < 0.12) {
+        faultNetClip = true; // Clips into net
+      }
+    }
+
+    const startPos = {
+      x: ball.pos.x,
+      y: Math.max(0.95, Math.min(1.42, ball.pos.y)),
+      z: Math.max(1.22, Math.min(1.48, ball.pos.z)),
+    };
+
     if (this.simplifiedServe) {
-      // Relaxed readable serve speed; PERFECT timing adds an exhilarating speed burst!
       const flightTime = isPerfect ? Math.max(0.38, 0.48 - power * 0.08) : 0.62 - power * 0.12;
       ball.vel = solveShotVelocity(startPos, targetX, targetZ, spin, flightTime, isPerfect ? 0.075 : 0.105);
     } else {
-      ball.vel = solveServeVelocity(startPos, 0.65, targetX, targetZ, spin);
+      const ownBounceZ = isPerfect ? 0.56 : 0.66;
+      ball.vel = solveServeVelocity(startPos, ownBounceZ, targetX, targetZ, spin);
+      if (faultNetClip) {
+        ball.vel.z *= 0.74;
+        ball.vel.y += 0.32;
+      }
     }
 
     ball.pos = startPos;
     ball.spin = spin;
     ball.active = true;
+    ball.resting = false;
+    ball.fadeOut = 1;
     ball.lastHitBy = 'player';
     ball.bouncesOnPlayer = 0;
     ball.bouncesOnAI = 0;
@@ -268,10 +463,14 @@ export class MatchMode {
     this.phase = 'SERVE_IN_FLIGHT';
     this.phaseTimer = 0;
     this.rallyHits = 1;
+    const highToss = this.isHighToss;
+    this.isHighToss = false;
 
     return {
       served: true,
       perfect: isPerfect,
+      highToss,
+      serveSpinLabel,
       impactSpeed: Math.max(isPerfect ? 9.5 : 4.8, Math.abs(vzPad) * 1.05 + 2.0),
       tangentialSpeed: Math.hypot(vxPad, vyPad),
     };
@@ -304,10 +503,12 @@ export class MatchMode {
       }
     } else if (this.phase === 'SERVE_TOSS') {
       if (ball.pos.y > this.tossHeightPeak) this.tossHeightPeak = ball.pos.y;
+      const tossTimeout = this.isHighToss ? 2.35 : 1.85;
       // Generous toss window so player can strike cleanly at peak or falling phase
-      if (this.phaseTimer > 1.85 || ball.pos.y < 0.72) {
+      if (this.phaseTimer > tossTimeout || ball.pos.y < 0.72) {
         this.phase = 'SERVE_READY';
         this.phaseTimer = 0;
+        this.isHighToss = false;
         ball.active = false;
         this.callbacks.onCallout?.({
           text: '球落地了',

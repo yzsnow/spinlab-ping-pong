@@ -70,11 +70,22 @@ export interface AchievementDef {
   rewardCoins: number;
 }
 
+export type ServeSpinKey =
+  | 'none'
+  | 'topspin'
+  | 'backspin'
+  | 'left_sidespin'
+  | 'right_sidespin'
+  | 'side_topspin'
+  | 'side_backspin';
+
 export interface BallState {
   pos: Vec3;
   vel: Vec3;
   spin: Vec3;
   active: boolean;
+  resting?: boolean;
+  fadeOut?: number;
   lastHitBy: 'player' | 'ai' | 'launcher' | null;
   bouncesOnPlayer: number;
   bouncesOnAI: number;

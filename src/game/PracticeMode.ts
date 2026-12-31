@@ -132,6 +132,8 @@ export class PracticeMode {
     ball.vel = solveShotVelocity(startPos, targetX, targetZ, spin, flightTime, 0.095);
     ball.spin = spin;
     ball.active = true;
+    ball.resting = false;
+    ball.fadeOut = 1;
     ball.lastHitBy = 'launcher';
     ball.bouncesOnPlayer = 0;
     ball.bouncesOnAI = 0;

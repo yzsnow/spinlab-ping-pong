@@ -2,10 +2,12 @@ import { describe, expect, it } from 'vitest';
 import { createBallState, integrateBallRK4, vec3Clone } from '../physics/BallPhysics';
 import { stepCollisions } from '../physics/Collision';
 import {
+  BALL_RADIUS,
   FIXED_DT,
   PADDLE_RADIUS,
   TABLE_HALF_LENGTH,
   TABLE_HALF_WIDTH,
+  TABLE_HEIGHT,
 } from '../physics/constants';
 import { AIOpponent } from '../game/AIOpponent';
 import { ArcadeMode } from '../game/ArcadeMode';
@@ -318,6 +320,79 @@ describe('End-to-end 480Hz Gameplay Simulations', () => {
     const landing = simulateUntilLandingOnSide(ball, 'ai', 1.8);
     expect(landing.hitNet).toBe(false);
     expect(landing.landedInBounds).toBe(true);
+    expect(ball.bouncesOnPlayer).toBeGreaterThanOrEqual(1);
+  });
+
+  it('settles a resting ball on the table without infinite micro-bounce jitter', () => {
+    const ball = createBallState();
+    ball.pos = { x: 0.1, y: TABLE_HEIGHT + BALL_RADIUS + 0.04, z: 0.4 };
+    ball.vel = { x: 0.18, y: -0.2, z: -0.12 };
+    ball.spin = { x: 4, y: 2, z: 0 };
+    ball.active = true;
+
+    const cds = { player: 0, ai: 0 };
+    let netCd = 0;
+    let tableEventsAfterRest = 0;
+    let settled = false;
+
+    for (let i = 0; i < 480 * 3.0; i++) {
+      if (ball.resting) break;
+      const prev = vec3Clone(ball.pos);
+      integrateBallRK4(ball.pos, ball.vel, ball.spin, FIXED_DT);
+      const res = stepCollisions({
+        ball,
+        prevBallPos: prev,
+        paddles: [],
+        paddleCooldowns: cds,
+        netCooldown: netCd,
+        assistLevel: 'casual',
+        subDt: FIXED_DT,
+      });
+      netCd = res.netCooldown;
+      if (ball.resting) {
+        settled = true;
+        break;
+      }
+      if (i > 480 * 1.5 && res.events.some((e) => e.type === 'table')) {
+        tableEventsAfterRest++;
+      }
+    }
+
+    expect(settled).toBe(true);
+    expect(ball.vel.y).toBe(0);
+    expect(ball.vel.x).toBe(0);
+    expect(ball.vel.z).toBe(0);
+    expect(tableEventsAfterRest).toBe(0);
+  });
+
+  it('supports fancy keyboard spin serves & high toss with legal own-side bounce', () => {
+    const keys = [
+      'topspin',
+      'backspin',
+      'left_sidespin',
+      'right_sidespin',
+      'side_topspin',
+      'side_backspin',
+    ] as const;
+
+    for (const key of keys) {
+      const match = new MatchMode();
+      const ball = createBallState();
+      const highToss = key === 'side_backspin';
+      expect(match.triggerPlayerToss(ball, 0.05, 1.44, false, highToss)).toBe(true);
+      const steps = highToss ? 22 : 16;
+      for (let i = 0; i < steps; i++) {
+        match.tick(1 / 60, ball, 0.05);
+        integrateBallRK4(ball.pos, ball.vel, ball.spin, 1 / 60);
+      }
+      const res = match.strikeTossedBallNow(ball, 0.4, 0.5, 'casual', key, 'mouse');
+      expect(res.served).toBe(true);
+      expect(res.serveSpinLabel).toBeTruthy();
+      const landing = simulateUntilLandingOnSide(ball, 'ai', 2.2);
+      expect(ball.bouncesOnPlayer).toBeGreaterThanOrEqual(1);
+      expect(landing.hitNet).toBe(false);
+      expect(landing.landedInBounds).toBe(true);
+    }
   });
 
   it('webcam motion-blur coasting keeps paddle moving across brief dropped frames', () => {

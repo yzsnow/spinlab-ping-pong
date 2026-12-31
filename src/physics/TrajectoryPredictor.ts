@@ -317,49 +317,60 @@ export function solveServeVelocity(
 ): Vec3 {
   const serverSignZ = startPos.z < 0 ? -1 : 1;
   const dirZ = -serverSignZ; // toward receiver
+  const safeOwnBounceZ =
+    Math.sign(ownBounceZ || serverSignZ) *
+    Math.min(TABLE_HALF_LENGTH - 0.10, Math.max(0.28, Math.abs(ownBounceZ)));
+  const startAboveTable = Math.max(0.12, startPos.y - (TABLE_HEIGHT + BALL_RADIUS));
+  const ownHorizDist = Math.max(0.25, Math.abs(startPos.z - safeOwnBounceZ));
+  // Adapt initial downward vy smoothly for both low serves (y~0.98) and high-toss serves (y~1.45)
+  const initT = Math.max(0.14, Math.min(0.26, ownHorizDist / 3.85));
+  const initVy = (-startAboveTable + 0.5 * 9.81 * initT * initT) / initT;
+
   const vel: Vec3 = {
-    x: (targetX - startPos.x) * 1.4,
-    y: -1.35,
-    z: dirZ * 3.85,
+    x: (targetX - startPos.x) * 1.45,
+    y: Math.max(-4.6, Math.min(-0.6, initVy)),
+    z: dirZ * Math.max(3.1, ownHorizDist / initT),
   };
 
-  for (let iter = 0; iter < 10; iter++) {
+  for (let iter = 0; iter < 16; iter++) {
     const sim = simulateServePath(startPos, vel, spin, serverSignZ, 1 / 120);
 
     // Adjust own-side bounce distance via vy
     if (sim.ownBounceZ === null) {
-      vel.y -= 0.45;
+      vel.y -= 0.55;
     } else {
-      const ownErr = (ownBounceZ - sim.ownBounceZ) * serverSignZ;
-      // If bounce is too close to the baseline, drop slightly steeper
-      vel.y += ownErr * 1.5;
+      const ownErr = (safeOwnBounceZ - sim.ownBounceZ) * serverSignZ;
+      vel.y += ownErr * 1.45;
     }
 
     // Adjust receiver landing X & Z
     if (sim.recvLandX !== null && sim.recvLandZ !== null) {
       const errX = targetX - sim.recvLandX;
       const errZ = (targetZ - sim.recvLandZ) * dirZ; // >0 means ball landed too short
-      vel.x += errX * 1.1;
-      vel.z += dirZ * errZ * 1.35;
+      vel.x += errX * 1.05;
+      vel.z += dirZ * errZ * 1.25;
     }
 
     // Ensure ball clears the net comfortably
-    if (sim.yAtNet !== null && sim.yAtNet < NET_TOP_Y + 0.05) {
-      const lift = NET_TOP_Y + 0.065 - sim.yAtNet;
-      vel.z += dirZ * lift * 1.8;
+    if (sim.yAtNet !== null && sim.yAtNet < NET_TOP_Y + 0.045) {
+      const lift = NET_TOP_Y + 0.068 - sim.yAtNet;
+      vel.z += dirZ * lift * 1.65;
+      vel.y -= lift * 0.45; // Steeper bounce on own side gives higher arc over net
     }
 
-    vel.z = dirZ * Math.max(2.6, Math.min(6.4, Math.abs(vel.z)));
-    vel.y = Math.max(-3.8, Math.min(-0.3, vel.y));
+    vel.z = dirZ * Math.max(2.6, Math.min(6.6, Math.abs(vel.z)));
+    vel.y = Math.max(-4.9, Math.min(-0.35, vel.y));
 
     if (
       sim.ownBounceZ !== null &&
+      Math.abs(sim.ownBounceZ) < TABLE_HALF_LENGTH - 0.06 &&
+      sim.ownBounceZ * serverSignZ > 0 &&
       sim.yAtNet !== null &&
-      sim.yAtNet >= NET_TOP_Y + 0.04 &&
+      sim.yAtNet >= NET_TOP_Y + 0.042 &&
       sim.recvLandX !== null &&
       sim.recvLandZ !== null &&
-      Math.abs(sim.recvLandX - targetX) < 0.05 &&
-      Math.abs(sim.recvLandZ - targetZ) < 0.08
+      Math.abs(sim.recvLandX - targetX) < 0.045 &&
+      Math.abs(sim.recvLandZ - targetZ) < 0.075
     ) {
       break;
     }

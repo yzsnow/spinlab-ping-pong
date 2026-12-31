@@ -97,6 +97,17 @@ function bootstrap(): void {
     onResultSummary: (summary) => {
       dialogs.openResult(summary);
     },
+    onCloseResult: () => {
+      dialogs.closeResult();
+    },
+  });
+
+  // Allow Space / canvas click during MATCH_OVER to replay cleanly even when result dialog is open
+  window.addEventListener('keydown', (e) => {
+    if (e.code === 'Space' && dialogs.isResultOpen()) {
+      e.preventDefault();
+      dialogs.triggerResultReplay();
+    }
   });
 
   engine.attachPipCanvas(hud.pipCanvas);

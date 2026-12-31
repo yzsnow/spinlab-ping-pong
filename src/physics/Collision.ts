@@ -443,7 +443,35 @@ export function stepCollisions(ctx: CollisionStepContext): CollisionStepResult {
 
   // 3. Table Top & Edge Bevel
   const tableTopY = TABLE_HEIGHT + BALL_RADIUS;
-  if (prevBallPos.y >= tableTopY - 0.004 && ball.pos.y <= tableTopY && ball.vel.y < 0) {
+  const withinTableNowX = Math.abs(ball.pos.x) <= TABLE_HALF_WIDTH + BALL_RADIUS;
+  const withinTableNowZ = Math.abs(ball.pos.z) <= TABLE_HALF_LENGTH + BALL_RADIUS;
+  if (
+    withinTableNowX &&
+    withinTableNowZ &&
+    ball.pos.y <= tableTopY + 0.004 &&
+    ball.pos.y >= tableTopY - 0.02 &&
+    Math.abs(ball.vel.y) < 0.24
+  ) {
+    // Rolling / settling on table: NO bounce impulse, NO upward snap, NO spammy table event
+    ball.pos.y = tableTopY;
+    ball.vel.y = 0;
+    const damp = Math.exp(-3.5 * subDt);
+    ball.vel.x *= damp;
+    ball.vel.z *= damp;
+    const spinDamp = Math.exp(-4.5 * subDt);
+    ball.spin.x *= spinDamp;
+    ball.spin.y *= spinDamp;
+    ball.spin.z *= spinDamp;
+    if (Math.hypot(ball.vel.x, ball.vel.z) < 0.06) {
+      ball.vel.x = 0;
+      ball.vel.y = 0;
+      ball.vel.z = 0;
+      ball.spin.x = 0;
+      ball.spin.y = 0;
+      ball.spin.z = 0;
+      ball.resting = true;
+    }
+  } else if (prevBallPos.y >= tableTopY - 0.004 && ball.pos.y <= tableTopY && ball.vel.y <= -0.24) {
     const dy = ball.pos.y - prevBallPos.y;
     const t = Math.abs(dy) > 1e-7 ? Math.max(0, Math.min(1, (tableTopY - prevBallPos.y) / dy)) : 0.5;
     const hitPoint = vec3Lerp(prevBallPos, ball.pos, t);
@@ -475,7 +503,12 @@ export function stepCollisions(ctx: CollisionStepContext): CollisionStepResult {
         0,
       );
 
-      ball.pos.y = tableTopY + 0.0005;
+      if (ball.vel.y < 0.20) {
+        ball.pos.y = tableTopY;
+        ball.vel.y = 0;
+      } else {
+        ball.pos.y = tableTopY + 0.0005;
+      }
 
       if (hitPoint.z >= 0) {
         ball.bouncesOnPlayer += 1;
@@ -528,12 +561,33 @@ export function stepCollisions(ctx: CollisionStepContext): CollisionStepResult {
   }
 
   // 5. Floor & Arena bounds
-  if (ball.pos.y <= BALL_RADIUS && ball.vel.y < 0) {
+  if (ball.pos.y <= BALL_RADIUS + 0.004 && Math.abs(ball.vel.y) < 0.25) {
+    ball.pos.y = BALL_RADIUS;
+    ball.vel.y = 0;
+    const floorDamp = Math.exp(-3.8 * subDt);
+    ball.vel.x *= floorDamp;
+    ball.vel.z *= floorDamp;
+    ball.spin.x *= floorDamp;
+    ball.spin.y *= floorDamp;
+    ball.spin.z *= floorDamp;
+    if (Math.hypot(ball.vel.x, ball.vel.z) < 0.08) {
+      ball.vel.x = 0;
+      ball.vel.y = 0;
+      ball.vel.z = 0;
+      ball.spin.x = 0;
+      ball.spin.y = 0;
+      ball.spin.z = 0;
+      ball.resting = true;
+    }
+  } else if (ball.pos.y <= BALL_RADIUS && ball.vel.y < 0) {
     ball.pos.y = BALL_RADIUS;
     const impact = Math.abs(ball.vel.y);
     ball.vel.y *= -0.58;
     ball.vel.x *= 0.85;
     ball.vel.z *= 0.85;
+    if (Math.abs(ball.vel.y) < 0.20) {
+      ball.vel.y = 0;
+    }
     events.push({
       type: 'floor',
       point: { x: ball.pos.x, y: 0, z: ball.pos.z },
