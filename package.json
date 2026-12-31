@@ -3,7 +3,12 @@
   "private": true,
   "version": "1.0.0",
   "description": "SpinLab乒乓 · 3D 趣味指尖体感与鼠标爽快竞技乒乓球 Windows 桌面应用",
-  "author": "SpinLab",
+  "author": "yzsnow",
+  "homepage": "https://github.com/yzsnow/spinlab-ping-pong",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/yzsnow/spinlab-ping-pong.git"
+  },
   "type": "module",
   "main": "electron/main.cjs",
   "scripts": {
@@ -17,6 +22,7 @@
   },
   "dependencies": {
     "@mediapipe/tasks-vision": "^0.10.22-rc.20250304",
+    "electron-updater": "^6.8.11",
     "three": "^0.175.0"
   },
   "devDependencies": {
@@ -36,6 +42,14 @@
   "build": {
     "appId": "com.spinlab.pingpong",
     "productName": "SpinLab乒乓",
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "yzsnow",
+        "repo": "spinlab-ping-pong",
+        "releaseType": "release"
+      }
+    ],
     "directories": {
       "output": "release",
       "buildResources": "build"
@@ -57,7 +71,7 @@
         }
       ],
       "icon": "build/icon.ico",
-      "artifactName": "SpinLab乒乓-Setup-${version}.exe"
+      "artifactName": "SpinLab-PingPong-Setup-${version}.exe"
     },
     "nsis": {
       "oneClick": false,

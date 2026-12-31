@@ -98,14 +98,27 @@
               <button type="button" id="btn-open-profile" class="nav-pill-btn">🎖️ 生涯与成就</button>
               <button type="button" id="btn-open-guide" class="nav-pill-btn">🎮 玩法指南</button>
               <button type="button" id="btn-lobby-settings" class="nav-pill-btn">⚙️ 设置</button>
+              <button type="button" id="btn-lobby-update" class="nav-pill-btn">🔄 更新 (v1.0.0)</button>
             </div>
             <div class="lobby-meta-row">
               <button type="button" id="btn-lobby-control" class="control-indicator-btn">
                 操控：🖱️ 鼠标爽快操控（点击切换指尖体感）
               </button>
-              <a href="./privacy-policy.html" target="_blank" rel="noopener" class="privacy-link">
-                隐私政策 · 本地离线AI零上传
-              </a>
+              <div class="lobby-links-group">
+                <a
+                  href="https://github.com/yzsnow/spinlab-ping-pong"
+                  target="_blank"
+                  rel="noopener"
+                  data-external-github
+                  class="privacy-link github-link"
+                >
+                  GitHub 仓库 · <span class="app-version-text">v1.0.0</span>
+                </a>
+                <span class="link-sep" aria-hidden="true">·</span>
+                <a href="./privacy-policy.html" target="_blank" rel="noopener" class="privacy-link">
+                  隐私政策
+                </a>
+              </div>
             </div>
           </footer>
         </div>
@@ -311,6 +324,18 @@
         </aside>
       </div>
 
+      <!-- Online Update Banner (shown when new GitHub Release is detected) -->
+      <aside id="update-banner" class="update-banner glass-card hidden" aria-live="polite">
+        <div class="update-banner-body">
+          <strong id="update-banner-title">发现新版本</strong>
+          <small id="update-banner-sub">来自 GitHub Releases</small>
+        </div>
+        <div class="update-banner-actions">
+          <button type="button" id="btn-banner-update" class="chip-btn primary-chip">⬇ 下载更新</button>
+          <button type="button" id="btn-banner-close" class="pip-icon-btn" aria-label="稍后提醒">✕</button>
+        </div>
+      </aside>
+
       <!-- Shared dynamic callout & calibration overlay (visible above HUD) -->
       <div id="callout-layer" class="callout-layer" aria-live="polite">
         <div id="callout-box" class="callout-box hidden">
@@ -427,6 +452,33 @@
             </label>
           </div>
 
+          <div class="update-card">
+            <div class="update-card-top">
+              <div>
+                <div class="update-card-title">
+                  🔄 在线更新（GitHub Releases）
+                  <span class="app-version-text version-pill">v1.0.0</span>
+                </div>
+                <div id="update-status-text" class="update-status-text">已绑定仓库：yzsnow/spinlab-ping-pong</div>
+              </div>
+              <div class="update-card-actions">
+                <button type="button" id="btn-settings-update" class="chip-btn primary-chip">🔄 检查更新</button>
+                <a
+                  href="https://github.com/yzsnow/spinlab-ping-pong/releases"
+                  target="_blank"
+                  rel="noopener"
+                  data-external-github
+                  class="chip-btn link-chip"
+                >
+                  GitHub 发布页 ↗
+                </a>
+              </div>
+            </div>
+            <div id="update-progress-wrap" class="update-progress-track hidden">
+              <div id="update-progress-fill" class="update-progress-fill"></div>
+            </div>
+          </div>
+
           <div class="settings-footer">
             <button type="button" id="btn-dialog-calibrate" class="chip-btn primary-chip">🎯 校准指尖位置</button>
             <button type="submit" value="done" class="chip-btn">完成</button>
@@ -504,6 +556,33 @@
               </ul>
             </div>
           </div>
+          <div class="update-card">
+            <div class="update-card-top">
+              <div>
+                <div class="update-card-title">
+                  🔄 在线更新（GitHub Releases）
+                  <span class="app-version-text version-pill">v1.0.0</span>
+                </div>
+                <div id="update-status-text" class="update-status-text">已绑定仓库：yzsnow/spinlab-ping-pong</div>
+              </div>
+              <div class="update-card-actions">
+                <button type="button" id="btn-settings-update" class="chip-btn primary-chip">🔄 检查更新</button>
+                <a
+                  href="https://github.com/yzsnow/spinlab-ping-pong/releases"
+                  target="_blank"
+                  rel="noopener"
+                  data-external-github
+                  class="chip-btn link-chip"
+                >
+                  GitHub 发布页 ↗
+                </a>
+              </div>
+            </div>
+            <div id="update-progress-wrap" class="update-progress-track hidden">
+              <div id="update-progress-fill" class="update-progress-fill"></div>
+            </div>
+          </div>
+
           <div class="settings-footer">
             <a href="./privacy-policy.html" target="_blank" rel="noopener" class="privacy-link">查看隐私政策</a>
             <button type="submit" value="ok" class="chip-btn primary-chip">开始打球！</button>

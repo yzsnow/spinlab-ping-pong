@@ -20,6 +20,15 @@
 - **四大模式与成长工坊**
   - **🏆 世界巡回赛**（5 站特色对手）、**⚡ 11 分快战**、**🎯 60 秒街机靶心挑战**、**🤖 发球机训练**、**🏓 球拍与球台工坊（6 款球拍 + 4 座球馆）** 与 **🎖️ 12 项生涯成就**。
 
+## 在线自动更新与 GitHub 发布
+
+- **仓库与发布地址**：[https://github.com/yzsnow/spinlab-ping-pong](https://github.com/yzsnow/spinlab-ping-pong)
+- **客户端在线更新**：内置 `electron-updater`，应用启动后会自动静默检查 GitHub Releases 最新版本；也可在大厅或「⚙️ 设置」中随时点击 **🔄 检查更新**，支持应用内显示下载进度并一键重启安装升级。
+- **发布新版本流程**：
+  1. 修改 `package.json` 中的 `version`（如 `1.0.1`）并提交。
+  2. 打标签并推送：`git tag v1.0.1 && git push origin main --tags`。
+  3. GitHub Actions（`.github/workflows/release-windows.yml`）会自动构建并发布安装包与 `latest.yml`，所有已安装客户端即可自动检测到新版本并在线升级！
+
 ## 开发与打包命令
 
 ```powershell
@@ -40,5 +49,5 @@ pnpm desktop:build
 ```
 
 打包完成后，Windows 安装程序位于：
-- `release/SpinLab乒乓-Setup-1.0.0.exe`（支持自定义安装路径、创建桌面与开始菜单快捷方式、自带标准卸载程序）
+- `release/SpinLab-PingPong-Setup-1.0.0.exe`（支持自定义安装路径、创建桌面与开始菜单快捷方式、自带标准卸载程序）
 - `release/win-unpacked/SpinLab乒乓.exe`（免安装解包目录，可直接双击运行）

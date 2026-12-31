@@ -3,6 +3,7 @@ import { GameEngine } from './game/GameEngine';
 import { DialogsManager } from './ui/DialogsManager';
 import { HudManager } from './ui/HudManager';
 import { SettingsModal } from './ui/SettingsModal';
+import { UpdateManager } from './ui/UpdateManager';
 
 function bootstrap(): void {
   const container = document.getElementById('canvas-container');
@@ -101,6 +102,9 @@ function bootstrap(): void {
   engine.attachPipCanvas(hud.pipCanvas);
   hud.syncSettings(engine.settings);
   settingsModal.sync(engine.settings);
+  new UpdateManager({
+    onCallout: (text, subtext, tone) => hud.showCallout({ text, subtext, tone, durationMs: 2200 }),
+  });
   void engine.start();
 }
 
