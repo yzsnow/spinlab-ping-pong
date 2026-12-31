@@ -1,0 +1,562 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+    />
+    <meta name="theme-color" content="#0a1220" />
+    <meta name="description" content="SpinLab 乒乓球 · 480Hz真实物理引擎、摄像头AI体感、手机触屏搓旋与陀螺仪挥拍的3D乒乓球游戏" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="SpinLab乒乓" />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <title>SpinLab 乒乓球 · 3D 体感真实物理竞技</title>
+  </head>
+  <body>
+    <div id="app">
+      <div id="canvas-container" aria-label="3D 乒乓球赛场画布"></div>
+
+      <!-- ==================== HOME LOBBY OVERLAY ==================== -->
+      <section id="lobby-overlay" class="lobby-overlay" aria-label="游戏主大厅">
+        <div class="lobby-shell">
+          <header class="lobby-topbar glass-card">
+            <div class="lobby-brand">
+              <img src="/favicon.svg" alt="" class="lobby-logo" width="36" height="36" />
+              <div>
+                <div class="lobby-title-row">
+                  <span class="lobby-brand-name">SpinLab 乒乓</span>
+                  <span class="pro-badge">480Hz 物理</span>
+                </div>
+                <div class="lobby-sub">体感 · 触屏搓旋 · 陀螺仪挥拍</div>
+              </div>
+            </div>
+
+            <div class="lobby-profile-strip">
+              <div class="level-pill" title="生涯等级与经验">
+                <span id="lobby-level">Lv.1</span>
+                <div class="xp-bar"><div id="lobby-xp-fill" class="xp-fill"></div></div>
+              </div>
+              <button type="button" id="btn-lobby-coins" class="coin-pill" title="打开球拍与球台工坊">
+                🪙 <span id="lobby-coins">120</span>
+              </button>
+            </div>
+          </header>
+
+          <main class="lobby-modes-grid">
+            <article class="mode-card featured-card" id="card-play-tour">
+              <div class="card-head">
+                <span class="mode-icon">🏆</span>
+                <span class="mode-badge gold-badge" id="lobby-tour-progress">第 1/5 站</span>
+              </div>
+              <h2>世界巡回赛</h2>
+              <p id="lobby-tour-desc">挑战 5 位特色球风大师，解锁荣耀黑金赛场与大满贯金拍！</p>
+              <div class="card-actions">
+                <button type="button" id="btn-start-tour" class="cta-btn gold-cta">立即挑战 ▶</button>
+                <button type="button" id="btn-choose-stage" class="ghost-btn">选关</button>
+              </div>
+            </article>
+
+            <article class="mode-card" id="card-play-match">
+              <div class="card-head">
+                <span class="mode-icon">⚡</span>
+                <span class="mode-badge">ITTF 规则</span>
+              </div>
+              <h2>11 分快战</h2>
+              <p>四档拟真 AI 自由切磋，支持两球轮发、Deuce、擦网擦边与烈焰爆冲。</p>
+              <div class="card-actions">
+                <button type="button" id="btn-start-match" class="cta-btn cyan-cta">开始对战 ▶</button>
+              </div>
+            </article>
+
+            <article class="mode-card" id="card-play-arcade">
+              <div class="card-head">
+                <span class="mode-icon">🎯</span>
+                <span class="mode-badge" id="lobby-arcade-best">最高 0</span>
+              </div>
+              <h2>街机靶心挑战</h2>
+              <p>60 秒限时轰碎移动靶、金色红心与旋转暴击门，冲击 x5 FEVER 连击！</p>
+              <div class="card-actions">
+                <button type="button" id="btn-start-arcade" class="cta-btn orange-cta">限时开打 ▶</button>
+              </div>
+            </article>
+
+            <article class="mode-card" id="card-play-practice">
+              <div class="card-head">
+                <span class="mode-icon">🤖</span>
+                <span class="mode-badge">旋转实验室</span>
+              </div>
+              <h2>发球机训练</h2>
+              <p>自由设定上旋/下旋/侧旋、球速与落点分布，附带实时转速与落点雷达。</p>
+              <div class="card-actions">
+                <button type="button" id="btn-start-practice" class="cta-btn">进入训练 ▶</button>
+              </div>
+            </article>
+          </main>
+
+          <footer class="lobby-footer glass-card">
+            <div class="lobby-nav-btns">
+              <button type="button" id="btn-open-armory" class="nav-pill-btn">🏓 球拍与球台工坊</button>
+              <button type="button" id="btn-open-profile" class="nav-pill-btn">🎖️ 生涯与成就</button>
+              <button type="button" id="btn-open-guide" class="nav-pill-btn">📱 玩法与手机安装</button>
+              <button type="button" id="btn-lobby-settings" class="nav-pill-btn">⚙️ 设置</button>
+            </div>
+            <div class="lobby-meta-row">
+              <button type="button" id="btn-lobby-control" class="control-indicator-btn">
+                操控：📷 摄像头体感（点击切换）
+              </button>
+              <a href="/privacy-policy.html" target="_blank" rel="noopener" class="privacy-link">
+                隐私政策 · 本地离线AI零上传
+              </a>
+            </div>
+          </footer>
+        </div>
+      </section>
+
+      <!-- ==================== IN-GAME HUD ==================== -->
+      <div id="ingame-hud" class="ingame-hud hidden">
+        <!-- Top-left: Home, Mode switcher & quick controls -->
+        <header class="hud-top-left glass-pill">
+          <button type="button" id="btn-back-lobby" class="chip-btn" title="返回主大厅">
+            🏠 大厅
+          </button>
+          <nav class="mode-tabs" aria-label="游戏模式切换">
+            <button type="button" class="mode-btn" data-mode="tour">巡回赛</button>
+            <button type="button" class="mode-btn active" data-mode="match">11分</button>
+            <button type="button" class="mode-btn" data-mode="arcade">靶心</button>
+            <button type="button" class="mode-btn" data-mode="practice">发球机</button>
+          </nav>
+          <div class="divider" aria-hidden="true"></div>
+          <button type="button" id="btn-toggle-control" class="chip-btn" title="切换操控方式">
+            📷 体感
+          </button>
+          <button type="button" id="btn-open-settings" class="chip-btn" title="设置与校准" aria-label="设置与校准">
+            ⚙️
+          </button>
+        </header>
+
+        <!-- Top-center: Scoreboard / Arcade Timer / Practice Stats -->
+        <section id="scoreboard" class="hud-top-center glass-pill" aria-live="polite">
+          <div id="board-match" class="board-view">
+            <div class="score-side">
+              <span class="serve-dot" id="dot-player-serve" aria-label="玩家发球"></span>
+              <span class="side-label">你</span>
+              <span class="score-num" id="score-player">0</span>
+            </div>
+            <div class="score-mid">
+              <span class="score-tag" id="match-tag">11分制</span>
+              <select id="quick-ai-diff" class="mini-select" aria-label="AI 难度">
+                <option value="rookie">新手</option>
+                <option value="club" selected>进阶</option>
+                <option value="pro">专业</option>
+                <option value="legend">大满贯</option>
+              </select>
+              <span id="tour-stage-chip" class="tour-stage-chip hidden">第1站</span>
+            </div>
+            <div class="score-side">
+              <span class="score-num" id="score-ai">0</span>
+              <span class="side-label" id="label-opponent">AI</span>
+              <span class="serve-dot" id="dot-ai-serve" aria-label="对手发球"></span>
+            </div>
+          </div>
+
+          <div id="board-arcade" class="board-view hidden">
+            <div class="arcade-stat">
+              <span class="stat-label">时间</span>
+              <span class="stat-val timer-val" id="arcade-timer">60.0</span>
+            </div>
+            <div class="arcade-stat">
+              <span class="stat-label">得分</span>
+              <span class="stat-val gold-val" id="arcade-score">0</span>
+            </div>
+            <div class="arcade-stat">
+              <span class="stat-label">连击</span>
+              <span class="stat-val combo-val" id="arcade-combo">x1</span>
+            </div>
+            <div class="arcade-stat">
+              <span class="stat-label">最高</span>
+              <span class="stat-val" id="arcade-high">0</span>
+            </div>
+          </div>
+
+          <div id="board-practice" class="board-view hidden">
+            <div class="arcade-stat">
+              <span class="stat-label">连回</span>
+              <span class="stat-val" id="practice-streak">0</span>
+            </div>
+            <div class="arcade-stat">
+              <span class="stat-label">成功率</span>
+              <span class="stat-val" id="practice-acc">--%</span>
+            </div>
+            <div class="arcade-stat">
+              <span class="stat-label">均速</span>
+              <span class="stat-val" id="practice-avg">0</span>
+            </div>
+            <button type="button" id="btn-practice-fire" class="chip-btn primary-chip">发一球</button>
+          </div>
+        </section>
+
+        <!-- Top-right: Pause & Restart buttons -->
+        <div class="hud-top-right">
+          <button type="button" id="btn-pause" class="glass-pill icon-action-btn" title="暂停游戏">
+            ⏸ 暂停
+          </button>
+          <button type="button" id="btn-restart" class="glass-pill icon-action-btn" title="重新开始" aria-label="重新开始">
+            ↻
+          </button>
+        </div>
+
+        <!-- Serve prompt -->
+        <div id="serve-prompt-wrap" class="serve-prompt-wrap hidden">
+          <button type="button" id="btn-serve-prompt" class="serve-prompt-pill"></button>
+          <div id="control-tip" class="mouse-tip">手指按住屏幕滑动控拍 · 上划拉弧圈 · 下切削球</div>
+        </div>
+
+        <!-- Bottom-left: Telemetry, Fever Energy Bar & Mini Table Radar -->
+        <aside class="hud-bottom-left glass-card" aria-label="击球物理遥测与必杀能量">
+          <div class="telemetry-row">
+            <div class="tele-metric">
+              <span class="tele-label">球速</span>
+              <div class="tele-value">
+                <span id="tele-speed">0</span>
+                <span class="tele-unit">km/h</span>
+              </div>
+            </div>
+            <div class="tele-metric">
+              <span class="tele-label">转速</span>
+              <div class="tele-value">
+                <span id="tele-spin">0</span>
+                <span class="tele-unit">rev/s</span>
+              </div>
+            </div>
+          </div>
+          <div class="spin-pill flat" id="tele-spin-pill">● 平击</div>
+
+          <div class="fever-box" title="连续回球与旋转蓄力，满格触发烈焰爆冲！">
+            <div class="fever-head">
+              <span id="fever-label">🔥 爆冲能量</span>
+              <span id="fever-pct">0%</span>
+            </div>
+            <div class="fever-track">
+              <div id="fever-fill" class="fever-fill"></div>
+            </div>
+          </div>
+
+          <svg
+            id="mini-radar"
+            class="mini-radar"
+            viewBox="0 0 100 160"
+            role="img"
+            aria-label="桌面落点雷达图"
+          >
+            <rect x="6" y="6" width="88" height="148" rx="4" fill="#0f3d75" stroke="#e2e8f0" stroke-width="2" />
+            <line x1="50" y1="6" x2="50" y2="154" stroke="rgba(255,255,255,0.65)" stroke-width="1" />
+            <line x1="2" y1="80" x2="98" y2="80" stroke="#f8fafc" stroke-width="2.5" />
+            <g id="radar-dots"></g>
+          </svg>
+        </aside>
+
+        <!-- Right side drawer: Practice Robot Controls -->
+        <aside id="practice-drawer" class="practice-drawer glass-card hidden" aria-label="发球机参数面板">
+          <div class="drawer-head">
+            <h2>发球机设置</h2>
+            <button type="button" id="btn-practice-pause" class="chip-btn">暂停</button>
+          </div>
+          <div class="preset-grid" id="practice-presets">
+            <button type="button" class="preset-btn" data-preset="flat">平击</button>
+            <button type="button" class="preset-btn active" data-preset="topspin">强上旋</button>
+            <button type="button" class="preset-btn" data-preset="backspin">强下旋</button>
+            <button type="button" class="preset-btn" data-preset="leftspin">左侧旋</button>
+            <button type="button" class="preset-btn" data-preset="rightspin">右侧旋</button>
+            <button type="button" class="preset-btn" data-preset="mixed">混合</button>
+          </div>
+          <label class="slider-field">
+            <span>出球速度 <strong id="lbl-p-speed">38 km/h</strong></span>
+            <input type="range" id="range-p-speed" min="25" max="95" step="1" value="38" />
+          </label>
+          <label class="slider-field">
+            <span>旋转强度 <strong id="lbl-p-spin">28 rev/s</strong></span>
+            <input type="range" id="range-p-spin" min="0" max="80" step="2" value="28" />
+          </label>
+          <label class="slider-field">
+            <span>出球间隔 <strong id="lbl-p-interval">2.3 s</strong></span>
+            <input type="range" id="range-p-interval" min="1.1" max="3.5" step="0.1" value="2.3" />
+          </label>
+          <label class="slider-field">
+            <span>落点分布</span>
+            <select id="select-p-placement" class="panel-select">
+              <option value="center">定点中路</option>
+              <option value="alternating" selected>左右交替</option>
+              <option value="random">随机落点</option>
+            </select>
+          </label>
+        </aside>
+
+        <!-- Bottom-right: Webcam / Sensor PiP preview -->
+        <aside id="webcam-pip" class="webcam-pip glass-card" aria-label="体感状态预览">
+          <div class="pip-header">
+            <span class="status-dot" id="tracking-dot"></span>
+            <span id="tracking-label" class="pip-status-text">未启动</span>
+            <button type="button" id="btn-pip-collapse" class="pip-icon-btn" title="折叠/展开预览" aria-label="折叠或展开预览">−</button>
+          </div>
+          <div id="pip-body" class="pip-body">
+            <canvas id="pip-canvas" width="240" height="180"></canvas>
+            <div id="pip-alt-overlay" class="pip-mouse-overlay hidden">
+              <span id="pip-alt-title">👆 触屏划屏模式</span>
+              <small id="pip-alt-sub">点顶部操控按钮可切换体感/陀螺仪</small>
+            </div>
+            <button type="button" id="btn-quick-cal" class="pip-cal-btn">🎯 校准</button>
+          </div>
+        </aside>
+      </div>
+
+      <!-- Shared dynamic callout & calibration overlay (visible above HUD) -->
+      <div id="callout-layer" class="callout-layer" aria-live="polite">
+        <div id="callout-box" class="callout-box hidden">
+          <div id="callout-main" class="callout-main"></div>
+          <div id="callout-sub" class="callout-sub"></div>
+        </div>
+      </div>
+
+      <div id="calibration-overlay" class="calibration-overlay hidden" aria-live="assertive">
+        <div class="cal-ring">
+          <span id="cal-num">3</span>
+        </div>
+        <div class="cal-text">保持自然持拍姿势对准画面中央</div>
+      </div>
+
+      <!-- ==================== NATIVE <dialog> MODALS ==================== -->
+
+      <!-- 1. Settings Modal -->
+      <dialog id="settings-dialog" closedby="any" aria-labelledby="settings-title">
+        <form method="dialog" class="modal-shell">
+          <div class="settings-header">
+            <h1 id="settings-title">⚙️ 操控与游戏设置</h1>
+            <button type="submit" value="close" class="icon-close-btn" aria-label="关闭设置" autofocus>✕</button>
+          </div>
+
+          <div class="settings-grid">
+            <div class="setting-item">
+              <label for="opt-control-mode">操控方式（电脑/手机全兼容）</label>
+              <select id="opt-control-mode" class="panel-select">
+                <option value="touch">👆 手机触屏划屏（防挡手+搓旋）</option>
+                <option value="gyro">📱 手机陀螺仪挥拍（握手机当球拍）</option>
+                <option value="camera">📷 摄像头 AI 徒手体感</option>
+                <option value="mouse">🖱️ 电脑鼠标精准操控</option>
+              </select>
+            </div>
+
+            <div class="setting-item">
+              <label for="opt-handedness">持拍手偏好</label>
+              <select id="opt-handedness" class="panel-select">
+                <option value="right">右手持拍</option>
+                <option value="left">左手持拍</option>
+              </select>
+            </div>
+
+            <div class="setting-item">
+              <label for="opt-assist">物理辅助档位</label>
+              <select id="opt-assist" class="panel-select">
+                <option value="casual">轻松休闲（强容错爽快对拉）</option>
+                <option value="standard">标准辅助（推荐真实手感）</option>
+                <option value="pro">硬核拟真（100%纯物理零辅助）</option>
+              </select>
+            </div>
+
+            <div class="setting-item">
+              <label for="opt-sensitivity">移动灵敏度 <strong id="lbl-sensitivity">1.00×</strong></label>
+              <input type="range" id="opt-sensitivity" min="0.6" max="1.6" step="0.05" value="1.0" />
+            </div>
+
+            <div class="setting-item">
+              <label for="opt-opacity">球拍透明度 <strong id="lbl-opacity">72%</strong></label>
+              <input type="range" id="opt-opacity" min="0.35" max="1.0" step="0.05" value="0.72" />
+            </div>
+
+            <div class="setting-item">
+              <label for="opt-volume">主音量 <strong id="lbl-volume">75%</strong></label>
+              <input type="range" id="opt-volume" min="0" max="1" step="0.05" value="0.75" />
+            </div>
+
+            <label class="toggle-item">
+              <input type="checkbox" id="opt-fever" checked />
+              <span>启用「烈焰爆冲」必杀能量槽</span>
+            </label>
+
+            <label class="toggle-item">
+              <input type="checkbox" id="opt-haptics" checked />
+              <span>手机触感震动反馈</span>
+            </label>
+
+            <label class="toggle-item">
+              <input type="checkbox" id="opt-landing-hint" checked />
+              <span>显示落点光环与3D收缩瞄准圈</span>
+            </label>
+
+            <label class="toggle-item">
+              <input type="checkbox" id="opt-simplified-serve" checked />
+              <span>简化发球（直接挥拍过网发球）</span>
+            </label>
+
+            <label class="toggle-item">
+              <input type="checkbox" id="opt-crowd" checked />
+              <span>赛场观众欢呼声效</span>
+            </label>
+
+            <label class="toggle-item">
+              <input type="checkbox" id="opt-pip" checked />
+              <span>显示体感画中画状态窗</span>
+            </label>
+
+            <label class="toggle-item">
+              <input type="checkbox" id="opt-muted" />
+              <span>静音全部音效</span>
+            </label>
+          </div>
+
+          <div class="settings-footer">
+            <button type="button" id="btn-dialog-calibrate" class="chip-btn primary-chip">🎯 校准摄像头手势 / 陀螺仪</button>
+            <button type="submit" value="done" class="chip-btn">完成</button>
+          </div>
+        </form>
+      </dialog>
+
+      <!-- 2. World Tour Stage Selector Modal -->
+      <dialog id="tour-dialog" closedby="any" aria-labelledby="tour-dialog-title">
+        <form method="dialog" class="modal-shell">
+          <div class="settings-header">
+            <h1 id="tour-dialog-title">🏆 世界乒坛巡回赛 · 选关</h1>
+            <button type="submit" value="close" class="icon-close-btn" aria-label="关闭选关" autofocus>✕</button>
+          </div>
+          <div id="tour-stages-list" class="catalog-list"></div>
+        </form>
+      </dialog>
+
+      <!-- 3. Armory (Paddles & Table Themes) Modal -->
+      <dialog id="armory-dialog" closedby="any" aria-labelledby="armory-title">
+        <form method="dialog" class="modal-shell">
+          <div class="settings-header">
+            <h1 id="armory-title">🏓 球拍与球台工坊</h1>
+            <div class="header-right-group">
+              <span class="coin-pill static-coin">🪙 <span id="armory-coins">0</span></span>
+              <button type="submit" value="close" class="icon-close-btn" aria-label="关闭工坊" autofocus>✕</button>
+            </div>
+          </div>
+          <p id="armory-feedback" class="modal-note">通过比赛、巡回赛与街机挑战赢取金币，实时解锁球拍与主题赛场！</p>
+          <h2 class="section-subhead">精选球拍（6 款）</h2>
+          <div id="armory-paddles" class="armory-grid"></div>
+          <h2 class="section-subhead">赛场与球台主题（4 款）</h2>
+          <div id="armory-themes" class="armory-grid"></div>
+        </form>
+      </dialog>
+
+      <!-- 4. Career Profile & Achievements Modal -->
+      <dialog id="profile-dialog" closedby="any" aria-labelledby="profile-title">
+        <form method="dialog" class="modal-shell">
+          <div class="settings-header">
+            <h1 id="profile-title">🎖️ 生涯战绩与成就徽章</h1>
+            <button type="submit" value="close" class="icon-close-btn" aria-label="关闭生涯面板" autofocus>✕</button>
+          </div>
+          <div id="profile-stats-grid" class="stats-summary-grid"></div>
+          <h2 class="section-subhead">成就徽章（<span id="ach-count">0/12</span>）</h2>
+          <div id="achievements-list" class="achievements-grid"></div>
+        </form>
+      </dialog>
+
+      <!-- 5. Tutorial & Mobile App Install Guide Modal -->
+      <dialog id="guide-dialog" closedby="any" aria-labelledby="guide-title">
+        <form method="dialog" class="modal-shell">
+          <div class="settings-header">
+            <h1 id="guide-title">📱 玩法教学与手机 App 畅玩指南</h1>
+            <button type="submit" value="close" class="icon-close-btn" aria-label="关闭指南" autofocus>✕</button>
+          </div>
+          <div class="guide-cards">
+            <div class="guide-card">
+              <h3>👆 手机触屏划屏（推荐单手竖屏/横屏）</h3>
+              <p>手指按住屏幕任意位置滑动即可控拍（球拍自动悬浮在手指上方 52px 不挡视线）。<strong>向上快划 = 上旋弧圈</strong>，<strong>向下快切 = 强下旋削球</strong>，<strong>左右斜拉 = 侧旋大角</strong>！</p>
+            </div>
+            <div class="guide-card">
+              <h3>📱 手机陀螺仪挥拍（真球拍体感）</h3>
+              <p>在设置中切换为「陀螺仪挥拍」，像握真球拍一样握住手机：手腕左右倾斜对准来球，向前挥动手机即刻击球并伴随震动反馈！随时点「校准」重置中心角度。</p>
+            </div>
+            <div class="guide-card">
+              <h3>📷 摄像头 AI 徒手体感（电脑 &amp; 手机前摄）</h3>
+              <p>将手机立于桌面或坐在电脑前，开启「摄像头体感」：挥手穿过金色发光球直接发球；来球时将球拍对准 <strong>3D 收缩瞄准圈（变绿即锁住）</strong> 向上提拉即可轰出弧圈球！</p>
+            </div>
+            <div class="guide-card highlight-guide">
+              <h3>📲 如何安装到手机桌面 / 编译原生 App</h3>
+              <ul>
+                <li><strong>一键安装离线 App (iOS / Android PWA)</strong>：手机与电脑连同一 Wi-Fi，用手机浏览器打开本页面（如需局域网测试摄像头/陀螺仪请运行 <code>pnpm dev:https</code>），在 Android Chrome 点击<strong>「安装应用」</strong>或在 iOS Safari 点击<strong>「分享 → 添加到主屏幕」</strong>，即可全屏无地址栏离线畅玩！</li>
+                <li><strong>原生 Android APK / iOS App</strong>：工程已内置完整 Capacitor 原生工程（<code>android/</code> 与 <code>ios/</code>），支持一键打包上架 Google Play 与 App Store。</li>
+              </ul>
+            </div>
+          </div>
+          <div class="settings-footer">
+            <a href="/privacy-policy.html" target="_blank" rel="noopener" class="privacy-link">查看隐私政策</a>
+            <button type="submit" value="ok" class="chip-btn primary-chip">开始打球！</button>
+          </div>
+        </form>
+      </dialog>
+
+      <!-- 6. Pause Modal -->
+      <dialog id="pause-dialog" closedby="any" aria-labelledby="pause-title">
+        <form method="dialog" class="modal-shell narrow-modal">
+          <div class="settings-header">
+            <h1 id="pause-title">⏸ 游戏已暂停</h1>
+            <button type="submit" value="resume" class="icon-close-btn" aria-label="继续游戏" autofocus>✕</button>
+          </div>
+          <div class="pause-actions">
+            <button type="button" id="btn-pause-resume" class="cta-btn cyan-cta">▶ 继续比赛</button>
+            <button type="button" id="btn-pause-restart" class="cta-btn">↻ 重新开始本局</button>
+            <button type="button" id="btn-pause-settings" class="ghost-btn">⚙️ 操控与声音设置</button>
+            <button type="button" id="btn-pause-lobby" class="ghost-btn">🏠 返回主大厅</button>
+          </div>
+        </form>
+      </dialog>
+
+      <!-- 7. Match / Arcade End Result Summary Modal -->
+      <dialog id="result-dialog" closedby="any" aria-labelledby="result-headline">
+        <form method="dialog" class="modal-shell narrow-modal result-modal">
+          <div class="result-banner">
+            <h1 id="result-headline">🎉 比赛获胜!</h1>
+            <p id="result-subtitle">对手：社区新星 · 小林</p>
+            <div id="result-score" class="result-score-big">11 : 6</div>
+          </div>
+
+          <div class="reward-row">
+            <div class="reward-pill gold-reward">+<span id="res-coins">150</span> 🪙 金币</div>
+            <div class="reward-pill cyan-reward">+<span id="res-xp">120</span> ✨ 经验</div>
+          </div>
+
+          <div class="result-stats-row">
+            <div class="mini-stat-box">
+              <span>最高球速</span>
+              <strong id="res-speed">0 km/h</strong>
+            </div>
+            <div class="mini-stat-box">
+              <span>最高转速</span>
+              <strong id="res-spin">0 rev/s</strong>
+            </div>
+            <div class="mini-stat-box">
+              <span id="res-hl-label">最长对拉</span>
+              <strong id="res-hl-val">0 拍</strong>
+            </div>
+          </div>
+
+          <div id="res-achievements" class="res-achievements hidden"></div>
+
+          <div class="pause-actions">
+            <button type="button" id="btn-res-next-tour" class="cta-btn gold-cta hidden">挑战下一站 ▶</button>
+            <button type="button" id="btn-res-replay" class="cta-btn cyan-cta">↻ 再来一局</button>
+            <button type="button" id="btn-res-lobby" class="ghost-btn">🏠 返回主大厅</button>
+          </div>
+        </form>
+      </dialog>
+    </div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
