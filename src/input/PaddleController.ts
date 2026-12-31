@@ -20,18 +20,22 @@ interface VelocitySample {
 }
 
 /**
- * Unifies the 2 desktop control modes into a crisp, responsive PaddleState:
- *  - `mouse`: Intuitive Windows desktop mouse (move to aim, left-click to toss / power-swing)
- *  - `camera`: High-speed index fingertip tracking (low-latency 1€ filter + predictive lead + 180ms coast)
+ * Unifies Desktop Mouse & Hybrid Camera tracking into a crisp PaddleState:
+ *  - `mouse`: Responsive mouse (absolute OR Pointer Lock relative mode; NO vertical magnet!)
+ *  - `camera`: Web-Worker hybrid anchor tracking (adaptive 1€ filter, auto-recenter anti-drift,
+ *              duplicate-frame protection, smooth 280ms coasting, optional vertical magnet!)
  */
 export class PaddleController {
-  // High-bandwidth 1€ filter: virtually zero lag on fast finger flicks while staying jitter-free
-  private posFilter = new OneEuroFilter3D({ minCutoff: 4.8, beta: 1.35, dCutoff: 1.2 });
-  private normFilter = new OneEuroFilter3D({ minCutoff: 3.2, beta: 0.25, dCutoff: 1.0 });
+  // Adaptive 1€ filter tuned for rock-solid idle & snappy fast swings
+  private posFilter = new OneEuroFilter3D({ minCutoff: 2.2, beta: 0.75, dCutoff: 1.2 });
+  private normFilter = new OneEuroFilter3D({ minCutoff: 2.8, beta: 0.25, dCutoff: 1.0 });
   private sampleBuffer: VelocitySample[] = [];
   private paddle: PaddleState;
   private lastHandDetectedSec = -10;
   private coastVel: Vec3 = { x: 0, y: 0, z: 0 };
+  private autoOffsetX = 0;
+  private autoOffsetY = 0;
+  private isCoasting = false;
 
   // Mouse state
   private pointerX = 0;
@@ -48,15 +52,15 @@ export class PaddleController {
 
   public readonly calibration = new CalibrationManager();
 
-  constructor() {
+  constructor(owner: 'player' | 'ai' = 'player', initialZ = 1.42) {
     this.paddle = {
-      pos: { x: 0.12, y: 0.96, z: 1.42 },
-      prevPos: { x: 0.12, y: 0.96, z: 1.42 },
+      pos: { x: 0.12, y: 0.96, z: initialZ },
+      prevPos: { x: 0.12, y: 0.96, z: initialZ },
       vel: { x: 0, y: 0, z: 0 },
-      normal: { x: 0, y: 0.08, z: -0.99 },
-      prevNormal: { x: 0, y: 0.08, z: -0.99 },
+      normal: { x: 0, y: 0.08, z: owner === 'player' ? -0.99 : 0.99 },
+      prevNormal: { x: 0, y: 0.08, z: owner === 'player' ? -0.99 : 0.99 },
       radius: PADDLE_RADIUS,
-      owner: 'player',
+      owner,
       isForehand: true,
     };
   }
@@ -69,6 +73,15 @@ export class PaddleController {
     const updateCoords = (e: PointerEvent) => {
       const rect = el.getBoundingClientRect();
       if (rect.width <= 0 || rect.height <= 0) return;
+
+      // Support Pointer Lock relative movement (used in split-screen 2P!)
+      if (document.pointerLockElement === el) {
+        this.pointerX = clamp(this.pointerX + (e.movementX / Math.max(240, rect.width * 0.5)) * 2.0, -1, 1);
+        this.pointerY = clamp(this.pointerY + (e.movementY / Math.max(240, rect.height)) * 2.0, -1, 1);
+        this.pointerActive = true;
+        return;
+      }
+
       this.pointerX = ((e.clientX - rect.left) / rect.width) * 2 - 1;
       this.pointerY = ((e.clientY - rect.top) / rect.height) * 2 - 1;
       this.pointerActive = true;
@@ -83,6 +96,7 @@ export class PaddleController {
         this.mouseLeftDown = true;
         this.swingTimer = 0.16;
         this.pendingServe = true;
+        this.pendingHighToss = false;
       }
       updateCoords(e);
     };
@@ -105,8 +119,10 @@ export class PaddleController {
         e.preventDefault();
         if (!e.repeat && this.spaceDownAtSec === null) {
           this.spaceDownAtSec = performance.now() / 1000;
-        } else if (this.spaceDownAtSec !== null && performance.now() / 1000 - this.spaceDownAtSec >= 0.60) {
-          // Auto-release high toss when held continuously >= 0.60s
+        } else if (
+          this.spaceDownAtSec !== null &&
+          performance.now() / 1000 - this.spaceDownAtSec >= 0.60
+        ) {
           this.spaceDownAtSec = null;
           this.pendingServe = true;
           this.pendingHighToss = true;
@@ -157,15 +173,13 @@ export class PaddleController {
     this.domElement = null;
   }
 
-  /**
-   * Deterministic entry point for automated mouse input tests.
-   */
   feedSyntheticMouse(ndcX: number, ndcYTopDown: number, leftDown: boolean): void {
     this.pointerActive = true;
     this.pointerX = ndcX;
     this.pointerY = ndcYTopDown;
     if (leftDown && !this.mouseLeftDown) {
       this.pendingServe = true;
+      this.pendingHighToss = false;
       this.swingTimer = 0.16;
     }
     this.mouseLeftDown = leftDown;
@@ -193,6 +207,10 @@ export class PaddleController {
     this.posFilter.reset();
     this.normFilter.reset();
     this.sampleBuffer = [];
+    this.autoOffsetX = 0;
+    this.autoOffsetY = 0;
+    this.coastVel = { x: 0, y: 0, z: 0 };
+    this.isCoasting = false;
   }
 
   getPointerY(): number {
@@ -216,6 +234,9 @@ export class PaddleController {
       ball?: BallState;
       intercept?: PredictedIntercept | null;
       projectPointerToZ?: (ndcX: number, ndcYTopDown: number, planeZ: number) => Vec3;
+      invertHorizontal?: boolean; // For far-side (-Z) player in split-screen 2P
+      planeZ?: number;
+      skipGlobalTriggers?: boolean;
     },
   ): {
     paddle: PaddleState;
@@ -231,13 +252,19 @@ export class PaddleController {
     const verticalMagnet = options?.verticalMagnet ?? true;
     const intercept = options?.intercept ?? null;
     const projectPointerToZ = options?.projectPointerToZ;
+    const isFarSide = Boolean(options?.invertHorizontal);
+    const baseZ = options?.planeZ ?? (isFarSide ? -1.42 : 1.42);
+    const forwardSign = isFarSide ? 1 : -1;
 
     let tossTriggered = false;
     let highToss = false;
     let calibrationCompleted = false;
+    let updatedVelocityFromSamples = false;
 
     if (controlMode === 'camera' && handFrame) {
-      if (this.calibration.isCalibrating()) {
+      const isFreshSample = handFrame.isNewSample !== false;
+
+      if (this.calibration.isCalibrating() && isFreshSample) {
         calibrationCompleted = this.calibration.update(
           nowSec,
           handFrame.mirroredX,
@@ -245,77 +272,115 @@ export class PaddleController {
           handFrame.palmScale,
           handFrame.detected,
         );
+        if (calibrationCompleted) {
+          this.autoOffsetX = 0;
+          this.autoOffsetY = 0;
+        }
       }
 
       if (handFrame.detected) {
-        this.lastHandDetectedSec = nowSec;
-        if (handFrame.tossGesture) tossTriggered = true;
+        this.isCoasting = false;
+        if (isFreshSample) {
+          this.lastHandDetectedSec = nowSec;
+          if (handFrame.tossGesture) tossTriggered = true;
 
-        const prof = this.calibration.getProfile();
-        // Generous fingertip mapping so quick, small finger motions cover the entire table effortlessly
-        const spanX = 3.8 * sensitivity;
-        const spanY = 1.45 * sensitivity;
+          const prof = this.calibration.getProfile();
+          const planarCoast = Math.hypot(this.coastVel.x, this.coastVel.y);
 
-        const rawX = (handFrame.mirroredX - prof.centerX) * spanX;
-        let rawY = clamp(1.02 + (prof.centerY - handFrame.y) * spanY, 0.78, 1.36);
+          // Anti-drift auto-recentering when hand hovers calmly
+          if (planarCoast < 0.28 && !this.calibration.isCalibrating()) {
+            const driftX = handFrame.mirroredX - prof.centerX;
+            const driftY = handFrame.y - prof.centerY;
+            const rate = 0.003 * Math.min(2, dt * 60);
+            this.autoOffsetX = clamp(this.autoOffsetX + (driftX - this.autoOffsetX) * rate, -0.11, 0.11);
+            this.autoOffsetY = clamp(this.autoOffsetY + (driftY - this.autoOffsetY) * rate, -0.11, 0.11);
+          }
 
-        if (verticalMagnet) {
-          rawY = this.applyVerticalMagnet(rawX, rawY, assistLevel, intercept);
+          const spanX = 2.45 * sensitivity;
+          const spanY = 1.35 * sensitivity;
+          const effX = handFrame.mirroredX - prof.centerX - this.autoOffsetX;
+          const effY = handFrame.y - prof.centerY - this.autoOffsetY;
+
+          const rawX = (isFarSide ? -effX : effX) * spanX;
+          let rawY = clamp(1.02 - effY * spanY, 0.78, 1.36);
+
+          // Vertical magnet applies ONLY in camera mode
+          if (verticalMagnet) {
+            rawY = this.applyVerticalMagnet(rawX, rawY, assistLevel, intercept);
+          }
+
+          const rawZ = baseZ + forwardSign * Math.min(0.08, planarCoast * 0.014);
+
+          const filteredPos = this.posFilter.filter(
+            {
+              x: clamp(rawX, PLAYER_BOUNDS.minX, PLAYER_BOUNDS.maxX),
+              y: clamp(rawY, 0.78, 1.36),
+              z: isFarSide ? clamp(rawZ, -PLAYER_BOUNDS.maxZ, -PLAYER_BOUNDS.minZ) : clamp(rawZ, PLAYER_BOUNDS.minZ, PLAYER_BOUNDS.maxZ),
+            },
+            nowSec,
+          );
+
+          // Very gentle predictive lead ONLY during fast swings to prevent overshoot
+          if (planarCoast > 0.6) {
+            const leadSec = 0.008;
+            filteredPos.x = clamp(filteredPos.x + this.coastVel.x * leadSec, PLAYER_BOUNDS.minX, PLAYER_BOUNDS.maxX);
+            filteredPos.y = clamp(filteredPos.y + this.coastVel.y * leadSec, 0.78, 1.36);
+          }
+
+          const desiredNorm: Vec3 = isFarSide
+            ? { x: -handFrame.palmNormal.x, y: handFrame.palmNormal.y, z: Math.abs(handFrame.palmNormal.z) }
+            : handFrame.palmNormal;
+          const filteredNorm = vec3Normalize(this.normFilter.filter(desiredNorm, nowSec), {
+            x: 0,
+            y: 0.08,
+            z: forwardSign,
+          });
+
+          this.paddle.pos = filteredPos;
+          this.paddle.normal = filteredNorm;
+          this.paddle.isForehand =
+            handedness === 'right' ? filteredPos.x >= -0.05 : filteredPos.x <= 0.05;
+
+          this.sampleBuffer.push({ pos: vec3Clone(this.paddle.pos), timeSec: nowSec });
+          while (this.sampleBuffer.length > 2 && nowSec - this.sampleBuffer[0].timeSec > 0.07) {
+            this.sampleBuffer.shift();
+          }
+          updatedVelocityFromSamples = true;
         }
-
-        const swingMag = Math.hypot(this.coastVel.x, this.coastVel.y);
-        const rawZ = 1.42 - Math.min(0.10, swingMag * 0.016);
-
-        const filteredPos = this.posFilter.filter(
-          {
-            x: clamp(rawX, PLAYER_BOUNDS.minX, PLAYER_BOUNDS.maxX),
-            y: clamp(rawY, 0.78, 1.36),
-            z: clamp(rawZ, PLAYER_BOUNDS.minZ, PLAYER_BOUNDS.maxZ),
-          },
-          nowSec,
-        );
-
-        // Lightweight 16ms predictive lead on fast fingertip motion to eliminate webcam latency feel
-        const leadSec = 0.016;
-        filteredPos.x = clamp(filteredPos.x + this.coastVel.x * leadSec, PLAYER_BOUNDS.minX, PLAYER_BOUNDS.maxX);
-        filteredPos.y = clamp(filteredPos.y + this.coastVel.y * leadSec, 0.78, 1.36);
-
-        const filteredNorm = vec3Normalize(this.normFilter.filter(handFrame.palmNormal, nowSec), {
-          x: 0,
-          y: 0.08,
-          z: -1,
-        });
-
-        this.paddle.pos = filteredPos;
-        this.paddle.normal = filteredNorm;
-        this.paddle.isForehand =
-          handedness === 'right' ? filteredPos.x >= -0.05 : filteredPos.x <= 0.05;
-      } else if (nowSec - this.lastHandDetectedSec < 0.18) {
+      } else if (nowSec - this.lastHandDetectedSec < 0.28) {
+        // Smooth exponential coasting on brief tracking drops (NEVER overwritten by sampleBuffer!)
+        this.isCoasting = true;
+        const decay = Math.exp(-6.5 * dt);
+        this.coastVel.x *= decay;
+        this.coastVel.y *= decay;
+        this.coastVel.z *= decay;
         this.paddle.pos.x = clamp(
-          this.paddle.pos.x + this.coastVel.x * dt * 0.7,
+          this.paddle.pos.x + this.coastVel.x * dt * 0.72,
           PLAYER_BOUNDS.minX,
           PLAYER_BOUNDS.maxX,
         );
         this.paddle.pos.y = clamp(
-          this.paddle.pos.y + this.coastVel.y * dt * 0.7,
+          this.paddle.pos.y + this.coastVel.y * dt * 0.72,
           PLAYER_BOUNDS.minY,
           PLAYER_BOUNDS.maxY,
         );
-        this.coastVel.x *= 0.88;
-        this.coastVel.y *= 0.88;
-        this.coastVel.z *= 0.88;
+        this.paddle.vel = { x: this.coastVel.x, y: this.coastVel.y, z: this.coastVel.z };
       } else {
-        this.coastVel.x *= 0.78;
-        this.coastVel.y *= 0.78;
-        this.coastVel.z *= 0.78;
-        this.paddle.vel.x *= 0.82;
-        this.paddle.vel.y *= 0.82;
-        this.paddle.vel.z *= 0.82;
+        this.isCoasting = true;
+        const decay = Math.exp(-9.0 * dt);
+        this.coastVel.x *= decay;
+        this.coastVel.y *= decay;
+        this.coastVel.z *= decay;
+        this.paddle.vel.x *= decay;
+        this.paddle.vel.y *= decay;
+        this.paddle.vel.z *= decay;
+        this.sampleBuffer = [];
       }
     } else {
-      // Desktop Mouse (`mouse`)
+      // Desktop Mouse (`mouse`) — vertical magnet is STRICTLY DISABLED in mouse mode!
+      this.isCoasting = false;
       const isPowerSwing = this.mouseLeftDown || this.swingTimer > 0;
-      const targetZ = isPowerSwing ? 1.34 : 1.42;
+      const targetZ = isPowerSwing ? baseZ + forwardSign * 0.08 : baseZ;
 
       let targetX: number;
       let targetY: number;
@@ -325,12 +390,9 @@ export class PaddleController {
         targetY = clamp(w.y, PLAYER_BOUNDS.minY, PLAYER_BOUNDS.maxY);
       } else {
         const sens = 1.0 + (sensitivity - 1.0) * 0.55;
-        targetX = clamp(this.pointerX * 0.98 * sens, PLAYER_BOUNDS.minX, PLAYER_BOUNDS.maxX);
+        const rawX = this.pointerX * 0.98 * sens;
+        targetX = clamp(isFarSide ? -rawX : rawX, PLAYER_BOUNDS.minX, PLAYER_BOUNDS.maxX);
         targetY = clamp(1.04 - this.pointerY * 0.44 * sens, PLAYER_BOUNDS.minY, PLAYER_BOUNDS.maxY);
-      }
-
-      if (verticalMagnet) {
-        targetY = this.applyVerticalMagnet(targetX, targetY, assistLevel, intercept);
       }
 
       const lerpAmt = this.pointerActive ? Math.min(1, dt * 42) : 0.1;
@@ -340,67 +402,68 @@ export class PaddleController {
 
       const pitchY = isPowerSwing ? -0.18 : 0.08;
       const yawX = clamp(-this.paddle.pos.x * 0.25, -0.34, 0.34);
-      this.paddle.normal = vec3Normalize({ x: yawX, y: pitchY, z: -1 }, { x: 0, y: 0.08, z: -1 });
+      this.paddle.normal = vec3Normalize({ x: yawX, y: pitchY, z: forwardSign }, {
+        x: 0,
+        y: 0.08,
+        z: forwardSign,
+      });
       this.paddle.isForehand =
         handedness === 'right' ? this.paddle.pos.x >= -0.05 : this.paddle.pos.x <= 0.05;
+
+      this.sampleBuffer.push({ pos: vec3Clone(this.paddle.pos), timeSec: nowSec });
+      while (this.sampleBuffer.length > 2 && nowSec - this.sampleBuffer[0].timeSec > 0.05) {
+        this.sampleBuffer.shift();
+      }
+      updatedVelocityFromSamples = true;
     }
 
-    // Rolling 45ms window to compute crisp, responsive 3D swing velocity
-    this.sampleBuffer.push({ pos: vec3Clone(this.paddle.pos), timeSec: nowSec });
-    while (this.sampleBuffer.length > 2 && nowSec - this.sampleBuffer[0].timeSec > 0.05) {
-      this.sampleBuffer.shift();
-    }
-
-    let vx = 0;
-    let vy = 0;
-    let vz = 0;
-    if (this.sampleBuffer.length >= 2) {
+    if (!this.isCoasting && updatedVelocityFromSamples && this.sampleBuffer.length >= 2) {
       const oldest = this.sampleBuffer[0];
       const latest = this.sampleBuffer[this.sampleBuffer.length - 1];
-      const span = Math.max(0.008, latest.timeSec - oldest.timeSec);
+      const span = Math.max(0.012, latest.timeSec - oldest.timeSec);
       const avgVx = (latest.pos.x - oldest.pos.x) / span;
       const avgVy = (latest.pos.y - oldest.pos.y) / span;
       const avgVz = (latest.pos.z - oldest.pos.z) / span;
 
-      const instDt = Math.max(0.004, dt);
+      const instDt = Math.max(0.008, dt);
       const instVx = (this.paddle.pos.x - this.paddle.prevPos.x) / instDt;
       const instVy = (this.paddle.pos.y - this.paddle.prevPos.y) / instDt;
       const instVz = (this.paddle.pos.z - this.paddle.prevPos.z) / instDt;
 
-      vx = clamp(avgVx * 0.55 + instVx * 0.45, -14, 14);
-      vy = clamp(avgVy * 0.55 + instVy * 0.45, -14, 14);
-      vz = clamp(avgVz * 0.55 + instVz * 0.45, -16, 10);
-    }
+      let vx = clamp(avgVx * 0.60 + instVx * 0.40, -14, 14);
+      let vy = clamp(avgVy * 0.60 + instVy * 0.40, -14, 14);
+      let vz = clamp(avgVz * 0.60 + instVz * 0.40, -16, 16);
 
-    if (controlMode === 'mouse') {
-      const isPowerSwing = this.mouseLeftDown || this.swingTimer > 0;
-      const lateralSpeed = Math.hypot(vx, vy);
-
-      if (isPowerSwing) {
-        vy = Math.max(vy, 3.6);
-        vz = Math.min(vz, -6.2 - Math.min(4.8, lateralSpeed * 0.4));
+      if (controlMode === 'mouse') {
+        const isPowerSwing = this.mouseLeftDown || this.swingTimer > 0;
+        const lateralSpeed = Math.hypot(vx, vy);
+        if (isPowerSwing) {
+          vy = Math.max(vy, 3.6);
+          vz = forwardSign * Math.max(Math.abs(vz), 6.2 + Math.min(4.8, lateralSpeed * 0.4));
+        } else {
+          vz = forwardSign * Math.max(Math.abs(vz), 3.6 + Math.min(4.6, lateralSpeed * 0.42));
+        }
       } else {
-        vz = Math.min(vz, -3.6 - Math.min(4.6, lateralSpeed * 0.42));
+        const planarSpeed = Math.hypot(vx, vy);
+        if (planarSpeed > 0.35) {
+          vz = forwardSign * Math.max(Math.abs(vz), Math.max(3.8, Math.min(9.2, planarSpeed * 1.45)));
+        } else {
+          vz = forwardSign * Math.max(Math.abs(vz), 3.0);
+        }
       }
-    } else {
-      // Camera fingertip mode: snappy speed boost so light finger flicks produce lively shots
-      const planarSpeed = Math.hypot(vx, vy);
-      if (planarSpeed > 0.35) {
-        vz = Math.min(vz, -Math.max(3.8, Math.min(9.2, planarSpeed * 1.45)));
-      } else {
-        vz = Math.min(vz, -3.0);
+
+      this.paddle.vel = { x: vx, y: vy, z: vz };
+      if (controlMode === 'camera' && handFrame?.detected) {
+        this.coastVel = { x: vx, y: vy, z: vz };
       }
     }
 
-    this.paddle.vel = { x: vx, y: vy, z: vz };
-    if (controlMode === 'camera' && handFrame?.detected) {
-      this.coastVel = { x: vx, y: vy, z: vz };
-    }
-
-    const serveTrig = this.consumeServeTrigger();
-    if (serveTrig.triggered) {
-      tossTriggered = true;
-      highToss = serveTrig.highToss;
+    if (!options?.skipGlobalTriggers) {
+      const serveTrig = this.consumeServeTrigger();
+      if (serveTrig.triggered) {
+        tossTriggered = true;
+        highToss = serveTrig.highToss;
+      }
     }
 
     return { paddle: this.paddle, tossTriggered, highToss, calibrationCompleted };

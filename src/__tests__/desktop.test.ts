@@ -117,4 +117,98 @@ describe('Windows Desktop Camera Views, Perfect Serve & Fever Smash', () => {
     expect(feverTriggered).toBe(true);
     expect(landedInBoundsDeep).toBe(true);
   });
+
+  it('disables verticalMagnet in mouse mode while keeping it active in camera mode', () => {
+    const intercept = {
+      pos: { x: 0, y: 1.30, z: 1.42 },
+      vel: { x: 0, y: 0, z: 4 },
+      time: 0.25,
+      bouncedOnSide: true,
+    };
+
+    const mouseCtrl = new PaddleController();
+    mouseCtrl.feedSyntheticMouse(0, 0.5, false); // Aim low
+    let mouseY = 0;
+    for (let i = 0; i < 20; i++) {
+      const res = mouseCtrl.update(i * 0.016, 0.016, 'mouse', 'right', 1.0, null, {
+        assistLevel: 'casual',
+        verticalMagnet: true,
+        intercept,
+      });
+      mouseY = res.paddle.pos.y;
+    }
+    expect(mouseY).toBeLessThan(0.95); // Strictly NO upward magnet pull in mouse mode
+
+    const camCtrl = new PaddleController();
+    let camYWithMag = 0;
+    let camYNoMag = 0;
+    const camCtrlNo = new PaddleController();
+    for (let i = 0; i < 15; i++) {
+      const f = {
+        detected: true,
+        mirroredX: 0.5,
+        y: 0.65, // Below neutral center
+        palmScale: 0.16,
+        palmNormal: { x: 0, y: 0.08, z: -1 },
+        tossGesture: false,
+        timestampSec: i * 0.03,
+        isNewSample: true,
+      };
+      camYWithMag = camCtrl.update(i * 0.03, 0.03, 'camera', 'right', 1.0, f, {
+        assistLevel: 'casual',
+        verticalMagnet: true,
+        intercept,
+      }).paddle.pos.y;
+      camYNoMag = camCtrlNo.update(i * 0.03, 0.03, 'camera', 'right', 1.0, f, {
+        assistLevel: 'casual',
+        verticalMagnet: false,
+        intercept,
+      }).paddle.pos.y;
+    }
+    expect(camYWithMag).toBeGreaterThan(camYNoMag + 0.1);
+  });
+
+  it('ignores duplicate camera frames (isNewSample: false) without corrupting paddle velocity', () => {
+    const ctrl = new PaddleController();
+    for (let i = 0; i < 5; i++) {
+      ctrl.update(
+        i * 0.033,
+        0.033,
+        'camera',
+        'right',
+        1.0,
+        {
+          detected: true,
+          mirroredX: 0.40 + i * 0.04,
+          y: 0.52,
+          palmScale: 0.16,
+          palmNormal: { x: 0, y: 0.08, z: -1 },
+          tossGesture: false,
+          timestampSec: i * 0.033,
+          isNewSample: true,
+        },
+        { assistLevel: 'casual' },
+      );
+    }
+    const posBeforeDup = ctrl.getState().pos.x;
+    const dupRes = ctrl.update(
+      5 * 0.033,
+      0.016,
+      'camera',
+      'right',
+      1.0,
+      {
+        detected: true,
+        mirroredX: 0.85, // Should be ignored since isNewSample: false
+        y: 0.52,
+        palmScale: 0.16,
+        palmNormal: { x: 0, y: 0.08, z: -1 },
+        tossGesture: false,
+        timestampSec: 4 * 0.033,
+        isNewSample: false,
+      },
+      { assistLevel: 'casual' },
+    );
+    expect(dupRes.paddle.pos.x).toBeCloseTo(posBeforeDup, 5);
+  });
 });

@@ -42,6 +42,7 @@ export class SettingsModal {
   private optStrikeReticle: HTMLInputElement;
   private optMiniRadar: HTMLInputElement;
   private optVerticalMagnet: HTMLInputElement;
+  private wrapVerticalMagnet: HTMLElement | null;
   private optCrowd: HTMLInputElement;
   private optPip: HTMLInputElement;
   private optMuted: HTMLInputElement;
@@ -64,6 +65,7 @@ export class SettingsModal {
     this.optStrikeReticle = document.getElementById('opt-strike-reticle') as HTMLInputElement;
     this.optMiniRadar = document.getElementById('opt-mini-radar') as HTMLInputElement;
     this.optVerticalMagnet = document.getElementById('opt-vertical-magnet') as HTMLInputElement;
+    this.wrapVerticalMagnet = document.getElementById('wrap-vertical-magnet');
     this.optCrowd = document.getElementById('opt-crowd') as HTMLInputElement;
     this.optPip = document.getElementById('opt-pip') as HTMLInputElement;
     this.optMuted = document.getElementById('opt-muted') as HTMLInputElement;
@@ -154,6 +156,7 @@ export class SettingsModal {
     this.optStrikeReticle.checked = settings.showStrikeReticle;
     this.optMiniRadar.checked = settings.showMiniRadar;
     this.optVerticalMagnet.checked = settings.verticalMagnet;
+    this.wrapVerticalMagnet?.classList.toggle('hidden', settings.controlMode !== 'camera');
     this.optCrowd.checked = settings.crowdAudioEnabled;
     this.optPip.checked = settings.showWebcamPip;
     this.optMuted.checked = settings.muted;

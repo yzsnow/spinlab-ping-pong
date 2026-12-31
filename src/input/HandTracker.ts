@@ -1,20 +1,23 @@
 import { FilesetResolver, HandLandmarker } from '@mediapipe/tasks-vision';
 import type { Handedness, TrackingStatus, Vec3 } from '../types';
 import { vec3Normalize } from '../physics/BallPhysics';
+import type { WorkerOutMessage } from './handTracker.worker';
 
 export interface HandFrame {
   detected: boolean;
-  /** Mirrored horizontal fingertip coordinate [0, 1] (0 = player left, 1 = player right). */
+  /** Mirrored horizontal hybrid coordinate [0, 1] (0 = player left, 1 = player right). */
   mirroredX: number;
-  /** Vertical fingertip coordinate [0, 1] (0 = top, 1 = bottom). */
+  /** Vertical hybrid coordinate [0, 1] (0 = top, 1 = bottom). */
   y: number;
-  /** Apparent finger/hand scale (distance index MCP 5 -> tip 8, fallback palm size). */
+  /** Apparent hand scale for stability & calibration checks. */
   palmScale: number;
   /** Gentle paddle normal facing forward toward opponent (-Z is forward). */
   palmNormal: Vec3;
-  /** True when the player flicks their finger sharply upward to toss the serve ball. */
+  /** True when the player flicks their hand/finger sharply upward to toss the serve ball. */
   tossGesture: boolean;
   timestampSec: number;
+  /** True ONLY on the frame when a genuinely fresh camera detection result arrives. */
+  isNewSample?: boolean;
 }
 
 const INDEX_FINGER_CONNECTIONS: ReadonlyArray<[number, number]> = [
@@ -26,7 +29,9 @@ const INDEX_FINGER_CONNECTIONS: ReadonlyArray<[number, number]> = [
 const SECONDARY_CONNECTIONS: ReadonlyArray<[number, number]> = [
   [0, 5],
   [0, 9],
+  [0, 13],
   [5, 9],
+  [9, 13],
   [9, 10],
   [10, 11],
   [11, 12],
@@ -43,18 +48,34 @@ function resolveLocalAsset(relativePath: string): string {
   return `/${relativePath}`;
 }
 
+type VideoFrameCallbackHandle = number;
+type VideoWithRVFC = HTMLVideoElement & {
+  requestVideoFrameCallback?: (
+    cb: (now: number, metadata: { mediaTime: number }) => void,
+  ) => VideoFrameCallbackHandle;
+  cancelVideoFrameCallback?: (handle: VideoFrameCallbackHandle) => void;
+};
+
 export class HandTracker {
-  private landmarker: HandLandmarker | null = null;
-  private video: HTMLVideoElement;
+  private worker: Worker | null = null;
+  private workerReady = false;
+  private workerBusy = false;
+  private landmarker: HandLandmarker | null = null; // Main-thread fallback only
+  private video: VideoWithRVFC;
   private pipCanvas: HTMLCanvasElement | null = null;
   private pipCtx: CanvasRenderingContext2D | null = null;
   private stream: MediaStream | null = null;
+  private rvfcHandle: number | null = null;
   private lastVideoTime = -1;
   private lastDetectTsMs = 0;
   private running = false;
   private initializing = false;
   private status: TrackingStatus = { state: 'idle', label: '未启动' };
   private lastDetectedFrame: HandFrame | null = null;
+  private pendingNewLandmarks: Array<{ x: number; y: number; z: number }> | null | undefined = undefined;
+  private pendingNewTsSec = 0;
+  private lastLandmarks: Array<{ x: number; y: number; z: number }> | null = null;
+  private lastHandedness: Handedness = 'right';
   private fpsFrames = 0;
   private fpsWindowStart = 0;
   private currentFps = 0;
@@ -64,7 +85,7 @@ export class HandTracker {
 
   constructor(onStatusChange?: (status: TrackingStatus) => void) {
     this.onStatusChange = onStatusChange;
-    this.video = document.createElement('video');
+    this.video = document.createElement('video') as VideoWithRVFC;
     this.video.playsInline = true;
     this.video.muted = true;
     this.video.autoplay = true;
@@ -102,16 +123,16 @@ export class HandTracker {
     }
 
     this.initializing = true;
-    this.setStatus({ state: 'loading', label: '加载指尖追踪...' });
+    this.setStatus({ state: 'loading', label: '加载混合体感引擎...' });
 
     try {
-      // Request ultra-low-latency 320x240 high-FPS stream for snappy finger tracking
+      // Upgraded 640x480 high-FPS stream gives far clearer hand landmarks & lower jitter
       const stream = await navigator.mediaDevices.getUserMedia({
         video: {
-          width: { ideal: 320, max: 640 },
-          height: { ideal: 240, max: 480 },
+          width: { ideal: 640, min: 320 },
+          height: { ideal: 480, min: 240 },
           facingMode: 'user',
-          frameRate: { ideal: 60, min: 24 },
+          frameRate: { ideal: 60, min: 30 },
         },
         audio: false,
       });
@@ -120,14 +141,19 @@ export class HandTracker {
       this.video.srcObject = stream;
       await this.video.play();
 
-      if (!this.landmarker) {
-        this.landmarker = await this.createLandmarker();
+      if (!this.workerReady && !this.landmarker) {
+        const okWorker = await this.tryInitWorker();
+        if (!okWorker) {
+          this.landmarker = await this.createMainThreadLandmarker();
+        }
       }
 
       this.running = true;
       this.lastVideoTime = -1;
       this.tipHistory = [];
-      this.setStatus({ state: 'lost', label: '请伸出食指对准画面' });
+      this.pendingNewLandmarks = undefined;
+      this.setStatus({ state: 'lost', label: '请将手掌对准画面中央' });
+      this.scheduleNextVideoFrame();
       return true;
     } catch (err) {
       this.stopStreamOnly();
@@ -144,7 +170,75 @@ export class HandTracker {
     }
   }
 
-  private async createLandmarker(): Promise<HandLandmarker> {
+  private tryInitWorker(): Promise<boolean> {
+    if (typeof Worker === 'undefined' || typeof createImageBitmap === 'undefined') {
+      return Promise.resolve(false);
+    }
+
+    return new Promise((resolve) => {
+      let settled = false;
+      const finish = (ok: boolean) => {
+        if (settled) return;
+        settled = true;
+        resolve(ok);
+      };
+
+      const timeout = window.setTimeout(() => {
+        finish(false);
+      }, 9000);
+
+      try {
+        const worker = new Worker(new URL('./handTracker.worker.ts', import.meta.url), {
+          type: 'module',
+        });
+
+        worker.onmessage = (event: MessageEvent<WorkerOutMessage>) => {
+          const msg = event.data;
+          if (msg.type === 'ready') {
+            window.clearTimeout(timeout);
+            this.worker = worker;
+            this.workerReady = true;
+            this.workerBusy = false;
+            finish(true);
+            return;
+          }
+          if (msg.type === 'error') {
+            window.clearTimeout(timeout);
+            worker.terminate();
+            finish(false);
+            return;
+          }
+          if (msg.type === 'result') {
+            this.workerBusy = false;
+            this.pendingNewLandmarks = msg.landmarks;
+            this.pendingNewTsSec = msg.timestampMs / 1000;
+          }
+        };
+
+        worker.onerror = () => {
+          window.clearTimeout(timeout);
+          this.workerBusy = false;
+          if (!this.workerReady) {
+            worker.terminate();
+            finish(false);
+          }
+        };
+
+        worker.postMessage({
+          type: 'init',
+          wasmUrl: resolveLocalAsset('mediapipe/wasm'),
+          modelUrl: resolveLocalAsset('mediapipe/hand_landmarker.task'),
+          cdnWasmUrl: CDN_WASM_PATH,
+          cdnModelUrl: CDN_MODEL_PATH,
+        });
+      } catch {
+        window.clearTimeout(timeout);
+        finish(false);
+      }
+    });
+  }
+
+  private async createMainThreadLandmarker(): Promise<HandLandmarker> {
     const localWasm = resolveLocalAsset('mediapipe/wasm');
     const localModel = resolveLocalAsset('mediapipe/hand_landmarker.task');
 
@@ -165,10 +259,9 @@ export class HandTracker {
           },
           runningMode: 'VIDEO',
           numHands: 1,
-          // Lower thresholds significantly boost recall & keep fast finger flicks locked!
-          minHandDetectionConfidence: 0.22,
-          minHandPresenceConfidence: 0.22,
-          minTrackingConfidence: 0.18,
+          minHandDetectionConfidence: 0.42,
+          minHandPresenceConfidence: 0.42,
+          minTrackingConfidence: 0.38,
         });
       } catch (e) {
         lastErr = e;
@@ -177,11 +270,50 @@ export class HandTracker {
     throw lastErr ?? new Error('HandLandmarker initialization failed');
   }
 
+  private scheduleNextVideoFrame(): void {
+    if (!this.running || !this.video.requestVideoFrameCallback) return;
+    this.rvfcHandle = this.video.requestVideoFrameCallback((_now, metadata) => {
+      this.rvfcHandle = null;
+      if (!this.running) return;
+      this.dispatchVideoFrame(metadata.mediaTime);
+      this.scheduleNextVideoFrame();
+    });
+  }
+
+  private dispatchVideoFrame(mediaTimeSec: number): void {
+    if (!this.worker || !this.workerReady || this.workerBusy || this.video.readyState < 2) {
+      return;
+    }
+    const tsMs = Math.max(this.lastDetectTsMs + 1, Math.round(mediaTimeSec * 1000));
+    this.lastDetectTsMs = tsMs;
+    this.workerBusy = true;
+
+    void createImageBitmap(this.video)
+      .then((bitmap) => {
+        if (!this.worker || !this.running) {
+          bitmap.close();
+          this.workerBusy = false;
+          return;
+        }
+        this.worker.postMessage({ type: 'frame', bitmap, timestampMs: tsMs }, [bitmap]);
+      })
+      .catch(() => {
+        this.workerBusy = false;
+      });
+  }
+
   stop(): void {
     this.running = false;
+    if (this.rvfcHandle !== null && this.video.cancelVideoFrameCallback) {
+      this.video.cancelVideoFrameCallback(this.rvfcHandle);
+      this.rvfcHandle = null;
+    }
     this.stopStreamOnly();
     this.lastDetectedFrame = null;
+    this.pendingNewLandmarks = undefined;
+    this.lastLandmarks = null;
     this.tipHistory = [];
+    this.workerBusy = false;
     this.setStatus({ state: 'idle', label: '已暂停' });
   }
 
@@ -196,78 +328,140 @@ export class HandTracker {
   }
 
   /**
-   * Processes the latest webcam frame using index fingertip (landmark 8 + 7 blend)
-   * for fast, low-effort, high-recall tracking.
+   * Returns the latest tracking result. `isNewSample` is strictly true ONLY when
+   * a fresh frame inference completed — preventing duplicate-sample velocity spikes!
    */
   processFrame(nowSec: number, handedness: Handedness): HandFrame | null {
-    if (!this.running || !this.landmarker || this.video.readyState < 2) {
+    this.lastHandedness = handedness;
+    if (!this.running || this.video.readyState < 2) {
       return null;
     }
 
+    // Worker path (async, zero main-thread stutter)
+    if (this.worker && this.workerReady) {
+      // Fallback frame dispatch if browser lacks requestVideoFrameCallback
+      if (!this.video.requestVideoFrameCallback) {
+        const vTime = this.video.currentTime;
+        if (vTime !== this.lastVideoTime) {
+          this.lastVideoTime = vTime;
+          this.dispatchVideoFrame(vTime > 0 ? vTime : nowSec);
+        }
+      }
+
+      if (this.pendingNewLandmarks !== undefined) {
+        const lm = this.pendingNewLandmarks;
+        const tsSec = this.pendingNewTsSec || nowSec;
+        this.pendingNewLandmarks = undefined;
+        this.lastLandmarks = lm;
+        this.drawPip(lm, handedness);
+        return this.buildFrameFromLandmarks(lm, tsSec, handedness);
+      }
+
+      // Redraw PiP video smoothly without re-running detection or marking a new sample
+      this.drawPip(this.lastLandmarks, handedness);
+      if (this.lastDetectedFrame) {
+        return {
+          ...this.lastDetectedFrame,
+          tossGesture: false,
+          isNewSample: false,
+        };
+      }
+      return null;
+    }
+
+    // Main-thread fallback path
+    if (!this.landmarker) return null;
     const vTime = this.video.currentTime;
     if (vTime === this.lastVideoTime) {
-      return this.lastDetectedFrame;
+      if (this.lastDetectedFrame) {
+        return {
+          ...this.lastDetectedFrame,
+          tossGesture: false,
+          isNewSample: false,
+        };
+      }
+      return null;
     }
     this.lastVideoTime = vTime;
 
-    let results;
+    let landmarks: Array<{ x: number; y: number; z: number }> | null = null;
     try {
-      const tsMs = Math.max(this.lastDetectTsMs + 1, Math.round(nowSec * 1000));
+      const tsMs = Math.max(this.lastDetectTsMs + 1, Math.round((vTime > 0 ? vTime : nowSec) * 1000));
       this.lastDetectTsMs = tsMs;
-      results = this.landmarker.detectForVideo(this.video, tsMs);
+      const results = this.landmarker.detectForVideo(this.video, tsMs);
+      landmarks = results.landmarks?.[0] ?? null;
     } catch {
-      return this.lastDetectedFrame;
+      return this.lastDetectedFrame ? { ...this.lastDetectedFrame, isNewSample: false } : null;
     }
-    const landmarks = results.landmarks?.[0];
 
-    this.drawPip(landmarks ?? null, handedness);
+    this.lastLandmarks = landmarks;
+    this.drawPip(landmarks, handedness);
+    return this.buildFrameFromLandmarks(landmarks, nowSec, handedness);
+  }
 
-    if (!landmarks || landmarks.length < 9) {
+  private buildFrameFromLandmarks(
+    landmarks: Array<{ x: number; y: number; z: number }> | null,
+    sampleSec: number,
+    handedness: Handedness,
+  ): HandFrame {
+    if (!landmarks || landmarks.length < 14) {
       if (this.status.state !== 'lost') {
-        this.setStatus({ state: 'lost', label: '请伸出食指对准画面' });
+        this.setStatus({ state: 'lost', label: '请将手掌对准画面中央' });
       }
       this.lastDetectedFrame = {
         detected: false,
         mirroredX: 0.5,
         y: 0.52,
-        palmScale: 0.14,
+        palmScale: 0.16,
         palmNormal: { x: 0, y: 0.08, z: -1 },
         tossGesture: false,
-        timestampSec: nowSec,
+        timestampSec: sampleSec,
+        isNewSample: true,
       };
       return this.lastDetectedFrame;
     }
 
-    // Track index fingertip (landmark 8) lightly stabilized with DIP joint (landmark 7)
-    // Falls back gracefully to middle fingertip (12) if index is tucked
+    // Hybrid positioning:
+    //   - Stable palm/knuckle anchor (65%) removes fingertip jitter & tracking dropouts
+    //   - Responsive index fingertip (35%) preserves snappy directional feel
+    const wrist = landmarks[0];
+    const mcp5 = landmarks[5];
+    const mcp9 = landmarks[9];
+    const mcp13 = landmarks[13];
+    const anchorX = wrist.x * 0.25 + mcp5.x * 0.30 + mcp9.x * 0.25 + mcp13.x * 0.20;
+    const anchorY = wrist.y * 0.25 + mcp5.y * 0.30 + mcp9.y * 0.25 + mcp13.y * 0.20;
+
     const indexTip = landmarks[8];
     const indexDip = landmarks[7];
-    const indexMcp = landmarks[5];
-    const rawX = indexTip.x * 0.85 + indexDip.x * 0.15;
-    const rawY = indexTip.y * 0.85 + indexDip.y * 0.15;
+    const tipX = indexTip.x * 0.85 + indexDip.x * 0.15;
+    const tipY = indexTip.y * 0.85 + indexDip.y * 0.15;
+
+    const rawX = anchorX * 0.65 + tipX * 0.35;
+    const rawY = anchorY * 0.65 + tipY * 0.35;
     const mirroredX = 1 - rawX;
 
-    // Apparent finger length for lightweight depth scale
-    const fingerLen = Math.hypot(indexTip.x - indexMcp.x, indexTip.y - indexMcp.y);
-    const palmScale = Math.max(0.06, fingerLen * 1.15);
+    const palmLen = Math.hypot(mcp9.x - wrist.x, mcp9.y - wrist.y);
+    const palmScale = Math.max(0.08, palmLen);
 
-    // Record short trail for upward finger-flick serve toss detection + PiP visual trail
-    this.tipHistory.push({ x: rawX, y: rawY, t: nowSec });
-    while (this.tipHistory.length > 10 || (this.tipHistory.length > 1 && nowSec - this.tipHistory[0].t > 0.18)) {
+    // Record short trail for upward flick serve toss detection + PiP visual trail
+    this.tipHistory.push({ x: rawX, y: rawY, t: sampleSec });
+    while (
+      this.tipHistory.length > 10 ||
+      (this.tipHistory.length > 1 && sampleSec - this.tipHistory[0].t > 0.20)
+    ) {
       this.tipHistory.shift();
     }
 
     let tossGesture = false;
-    if (this.tipHistory.length >= 2 && nowSec - this.lastTossGestureSec > 0.55) {
+    if (this.tipHistory.length >= 2 && sampleSec - this.lastTossGestureSec > 0.55) {
       const oldest = this.tipHistory[0];
-      const dyUp = oldest.y - rawY; // positive when finger moves upward in camera frame
+      const dyUp = oldest.y - rawY;
       const dxAbs = Math.abs(rawX - oldest.x);
-      const dtHist = Math.max(0.03, nowSec - oldest.t);
+      const dtHist = Math.max(0.03, sampleSec - oldest.t);
       const upSpeed = dyUp / dtHist;
-      // Crisp upward finger flick (primarily vertical) triggers ball toss!
-      if (dyUp > 0.075 && upSpeed > 0.65 && dyUp > dxAbs * 1.1) {
+      if (dyUp > 0.085 && upSpeed > 0.72 && dyUp > dxAbs * 1.15) {
         tossGesture = true;
-        this.lastTossGestureSec = nowSec;
+        this.lastTossGestureSec = sampleSec;
       }
     }
 
@@ -282,21 +476,21 @@ export class HandTracker {
       { x: 0, y: 0.08, z: -1 },
     );
 
-    if (this.fpsWindowStart === 0) this.fpsWindowStart = nowSec;
+    if (this.fpsWindowStart === 0) this.fpsWindowStart = sampleSec;
     this.fpsFrames++;
-    if (nowSec - this.fpsWindowStart >= 1.0) {
-      this.currentFps = Math.round(this.fpsFrames / (nowSec - this.fpsWindowStart));
+    if (sampleSec - this.fpsWindowStart >= 1.0) {
+      this.currentFps = Math.round(this.fpsFrames / (sampleSec - this.fpsWindowStart));
       this.fpsFrames = 0;
-      this.fpsWindowStart = nowSec;
+      this.fpsWindowStart = sampleSec;
       if (this.status.state === 'tracking') {
-        this.setStatus({ state: 'tracking', label: `指尖追踪 · ${this.currentFps}fps` });
+        this.setStatus({ state: 'tracking', label: `混合体感 · ${this.currentFps}fps` });
       }
     }
 
     if (this.status.state !== 'tracking') {
       this.setStatus({
         state: 'tracking',
-        label: this.currentFps > 0 ? `指尖追踪 · ${this.currentFps}fps` : '指尖追踪中',
+        label: this.currentFps > 0 ? `混合体感 · ${this.currentFps}fps` : '混合体感追踪中',
       });
     }
 
@@ -307,7 +501,8 @@ export class HandTracker {
       palmScale,
       palmNormal: normal,
       tossGesture,
-      timestampSec: nowSec,
+      timestampSec: sampleSec,
+      isNewSample: true,
     };
 
     return this.lastDetectedFrame;
@@ -331,7 +526,7 @@ export class HandTracker {
     ctx.scale(-1, 1);
     ctx.drawImage(this.video, 0, 0, w, h);
 
-    // Comfortable finger zone guide box
+    // Comfortable hand zone guide box
     ctx.save();
     ctx.strokeStyle = 'rgba(251, 191, 36, 0.45)';
     ctx.lineWidth = 1.25;
@@ -339,7 +534,7 @@ export class HandTracker {
     ctx.strokeRect(w * 0.18, h * 0.22, w * 0.64, h * 0.58);
     ctx.restore();
 
-    // Draw fingertip motion trail
+    // Draw hybrid motion trail
     if (this.tipHistory.length >= 2) {
       ctx.strokeStyle = 'rgba(251, 191, 36, 0.78)';
       ctx.lineWidth = 2.5;
@@ -352,10 +547,9 @@ export class HandTracker {
       ctx.stroke();
     }
 
-    if (landmarks && landmarks.length >= 13) {
-      // Subtle secondary hand guide
-      ctx.strokeStyle = 'rgba(148, 163, 184, 0.42)';
-      ctx.lineWidth = 1.4;
+    if (landmarks && landmarks.length >= 14) {
+      ctx.strokeStyle = 'rgba(148, 163, 184, 0.52)';
+      ctx.lineWidth = 1.5;
       ctx.beginPath();
       for (const [a, b] of SECONDARY_CONNECTIONS) {
         ctx.moveTo(landmarks[a].x * w, landmarks[a].y * h);
@@ -363,9 +557,8 @@ export class HandTracker {
       }
       ctx.stroke();
 
-      // Highlighted index finger bones
       ctx.strokeStyle = '#38bdf8';
-      ctx.lineWidth = 2.8;
+      ctx.lineWidth = 2.6;
       ctx.beginPath();
       for (const [a, b] of INDEX_FINGER_CONNECTIONS) {
         ctx.moveTo(landmarks[a].x * w, landmarks[a].y * h);
@@ -373,21 +566,34 @@ export class HandTracker {
       }
       ctx.stroke();
 
-      // Glowing index fingertip target ring (landmark 8)
-      const tip = landmarks[8];
-      ctx.strokeStyle = '#fbbf24';
+      // Hybrid palm/knuckle anchor ring
+      const anchorX =
+        landmarks[0].x * 0.25 +
+        landmarks[5].x * 0.30 +
+        landmarks[9].x * 0.25 +
+        landmarks[13].x * 0.20;
+      const anchorY =
+        landmarks[0].y * 0.25 +
+        landmarks[5].y * 0.30 +
+        landmarks[9].y * 0.25 +
+        landmarks[13].y * 0.20;
+      const hx = anchorX * 0.65 + (landmarks[8].x * 0.85 + landmarks[7].x * 0.15) * 0.35;
+      const hy = anchorY * 0.65 + (landmarks[8].y * 0.85 + landmarks[7].y * 0.15) * 0.35;
+
+      ctx.strokeStyle = '#34d399';
       ctx.lineWidth = 2.2;
       ctx.beginPath();
-      ctx.arc(tip.x * w, tip.y * h, 8, 0, Math.PI * 2);
+      ctx.arc(hx * w, hy * h, 9, 0, Math.PI * 2);
       ctx.stroke();
 
-      ctx.fillStyle = '#ff5a2a';
+      ctx.fillStyle = '#fbbf24';
       ctx.beginPath();
-      ctx.arc(tip.x * w, tip.y * h, 4.2, 0, Math.PI * 2);
+      ctx.arc(landmarks[8].x * w, landmarks[8].y * h, 3.8, 0, Math.PI * 2);
       ctx.fill();
     }
 
     ctx.restore();
+    void this.lastHandedness;
   }
 }
 
