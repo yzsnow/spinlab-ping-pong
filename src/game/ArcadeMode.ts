@@ -5,7 +5,7 @@ import type {
   CalloutEvent,
   CollisionEvent,
 } from '../types';
-import { TABLE_HALF_WIDTH } from '../physics/constants';
+import { BALL_RADIUS, TABLE_HALF_WIDTH, TABLE_HEIGHT } from '../physics/constants';
 import { solveShotVelocity } from '../physics/TrajectoryPredictor';
 
 const STORAGE_HIGH_SCORE = 'spinlab_pp_arcade_high_v1';
@@ -32,6 +32,9 @@ export class ArcadeMode {
   private nextId = 1;
   private elapsed = 0;
   private feedTimer = 0.6;
+  private stallTimer = 0;
+  private ballAge = 0;
+  private postTargetTimer = -1;
   private playerHitCurrentBall = false;
   private hitTargetThisBall = false;
   private callbacks: ArcadeCallbacks;
@@ -51,8 +54,14 @@ export class ArcadeMode {
     this.gameOver = false;
     this.elapsed = 0;
     this.feedTimer = 0.55;
+    this.stallTimer = 0;
+    this.ballAge = 0;
+    this.postTargetTimer = -1;
     this.playerHitCurrentBall = false;
     this.hitTargetThisBall = false;
+    this.stallTimer = 0;
+    this.ballAge = 0;
+    this.postTargetTimer = -1;
     this.targets = [];
     this.spawnInitialTargets();
   }
@@ -141,7 +150,7 @@ export class ArcadeMode {
     });
   }
 
-  feedBall(ball: BallState): void {
+  feedBall(ball: BallState, realisticSpin = false): void {
     const startX = (Math.random() * 2 - 1) * 0.25;
     const targetX = (Math.random() * 2 - 1) * 0.42;
     const targetZ = 0.58 + Math.random() * 0.26;
@@ -150,7 +159,7 @@ export class ArcadeMode {
     const spin = { x: 35, y: 0, z: 0 };
 
     ball.pos = { ...startPos };
-    ball.vel = solveShotVelocity(startPos, targetX, targetZ, spin, 0.68, 0.11);
+    ball.vel = solveShotVelocity(startPos, targetX, targetZ, spin, 0.68, 0.11, realisticSpin);
     ball.spin = spin;
     ball.active = true;
     ball.resting = false;
@@ -160,12 +169,17 @@ export class ArcadeMode {
     ball.bouncesOnAI = 0;
     ball.hitNet = false;
     ball.isServeBall = false;
+    ball.isFeverShot = false;
+    ball.isPerfectServe = false;
 
     this.playerHitCurrentBall = false;
     this.hitTargetThisBall = false;
+    this.stallTimer = 0;
+    this.ballAge = 0;
+    this.postTargetTimer = -1;
   }
 
-  tick(dt: number, ball: BallState): void {
+  tick(dt: number, ball: BallState, realisticSpin = false): void {
     if (this.gameOver) return;
 
     this.elapsed += dt;
@@ -199,10 +213,46 @@ export class ArcadeMode {
       this.spawnTarget();
     }
 
-    if (!ball.active) {
+    if (ball.active) {
+      this.ballAge += dt;
+      if (this.postTargetTimer >= 0) {
+        this.postTargetTimer -= dt;
+        if (this.postTargetTimer <= 0) {
+          this.finalizeBall(ball);
+          return;
+        }
+      }
+      const outOfPlay =
+        ball.resting ||
+        this.ballAge >= 3.0 ||
+        (ball.pos.z > 2.35 && ball.vel.z > 0) ||
+        (ball.pos.z < -2.35 && ball.vel.z < 0) ||
+        Math.abs(ball.pos.x) > 1.85;
+      if (outOfPlay) {
+        this.finalizeBall(ball);
+      } else if (ball.pos.y <= TABLE_HEIGHT + BALL_RADIUS + 0.008 && Math.abs(ball.vel.y) < 0.08) {
+        this.stallTimer += dt * 2.5;
+        if (this.stallTimer >= 0.28) {
+          this.finalizeBall(ball);
+        }
+      } else if (
+        ball.pos.y <= TABLE_HEIGHT + BALL_RADIUS + 0.08 &&
+        Math.hypot(ball.vel.x, ball.vel.y, ball.vel.z) < 0.8
+      ) {
+        this.stallTimer += dt;
+        if (this.stallTimer >= 0.28) {
+          this.finalizeBall(ball);
+        }
+      } else {
+        this.stallTimer = 0;
+      }
+    } else {
+      this.stallTimer = 0;
+      this.ballAge = 0;
+      this.postTargetTimer = -1;
       this.feedTimer -= dt;
       if (this.feedTimer <= 0) {
-        this.feedBall(ball);
+        this.feedBall(ball, realisticSpin);
         this.feedTimer = 0.72;
       }
     }
@@ -213,9 +263,21 @@ export class ArcadeMode {
 
     if (ev.type === 'paddle' && ev.owner === 'player') {
       this.playerHitCurrentBall = true;
+      this.ballAge = 0;
       const kmh = Math.hypot(ball.vel.x, ball.vel.y, ball.vel.z) * 3.6;
       if (kmh > this.maxSpeedKmh) {
         this.maxSpeedKmh = kmh;
+      }
+      return;
+    }
+
+    if (ev.type === 'table' || ev.type === 'table_edge') {
+      if (this.hitTargetThisBall) {
+        this.finalizeBall(ball);
+      } else if (!this.playerHitCurrentBall && ball.bouncesOnPlayer >= 2) {
+        this.finalizeBall(ball);
+      } else if (this.playerHitCurrentBall && (ball.bouncesOnAI >= 2 || ev.point.z >= 0)) {
+        this.finalizeBall(ball);
       }
       return;
     }
@@ -257,18 +319,26 @@ export class ArcadeMode {
       });
 
       this.callbacks.onTargetHit?.(target, Boolean(ev.bullseye), this.combo, gained);
-      // Spawn next ball swiftly for addictive arcade flow
+      // Clean up scattered ball briskly after target impact
+      this.postTargetTimer = 0.42;
       this.feedTimer = 0.42;
       return;
     }
 
     if (ev.type === 'floor') {
-      if (this.playerHitCurrentBall && !this.hitTargetThisBall) {
-        this.combo = 0;
-      }
-      ball.active = false;
-      this.feedTimer = 0.55;
+      this.finalizeBall(ball);
     }
+  }
+
+  private finalizeBall(ball: BallState): void {
+    this.stallTimer = 0;
+    this.ballAge = 0;
+    this.postTargetTimer = -1;
+    if (this.playerHitCurrentBall && !this.hitTargetThisBall) {
+      this.combo = 0;
+    }
+    ball.active = false;
+    this.feedTimer = 0.55;
   }
 
   private loadRecords(): void {

@@ -8,6 +8,7 @@ contextBridge.exposeInMainWorld('spinlabDesktop', {
   repoUrl: REPO_URL,
   releasesUrl: RELEASES_URL,
   getVersion: () => ipcRenderer.invoke('app:get-version'),
+  quitApp: () => ipcRenderer.invoke('app:quit'),
   setFullscreen: (flag) => ipcRenderer.invoke('window:set-fullscreen', Boolean(flag)),
   getFullscreen: () => ipcRenderer.invoke('window:get-fullscreen'),
   onFullscreenChange: (callback) => {

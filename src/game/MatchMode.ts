@@ -9,7 +9,7 @@ import type {
   PaddleState,
   ServeSpinKey,
 } from '../types';
-import { TABLE_HALF_LENGTH, TABLE_HALF_WIDTH } from '../physics/constants';
+import { BALL_RADIUS, TABLE_HALF_WIDTH, TABLE_HEIGHT } from '../physics/constants';
 import { solveServeVelocity, solveShotVelocity } from '../physics/TrajectoryPredictor';
 
 export interface MatchCallbacks {
@@ -37,6 +37,7 @@ export class MatchMode {
   public longestRally = 0;
 
   private phaseTimer = 0;
+  private stallTimer = 0;
   private tossHeightPeak = 0;
   private isHighToss = false;
   private simplifiedServe = false;
@@ -69,6 +70,7 @@ export class MatchMode {
     this.longestRally = 0;
     this.phase = 'SERVE_READY';
     this.phaseTimer = 0;
+    this.stallTimer = 0;
     this.tossHeightPeak = 0;
     this.isHighToss = false;
   }
@@ -160,6 +162,8 @@ export class MatchMode {
     ball.bouncesOnAI = 0;
     ball.hitNet = false;
     ball.isServeBall = true;
+    ball.isFeverShot = false;
+    ball.isPerfectServe = false;
   }
 
   /**
@@ -191,8 +195,11 @@ export class MatchMode {
     ball.bouncesOnAI = 0;
     ball.hitNet = false;
     ball.isServeBall = true;
+    ball.isFeverShot = false;
+    ball.isPerfectServe = false;
     this.phase = 'SERVE_TOSS';
     this.phaseTimer = 0;
+    this.stallTimer = 0;
     this.tossHeightPeak = ball.pos.y;
     this.isHighToss = highToss;
     return true;
@@ -207,7 +214,7 @@ export class MatchMode {
     paddle: PaddleState,
     assistLevel: AssistLevel,
     spinKey: ServeSpinKey = 'none',
-    controlMode: ControlMode = 'mouse',
+    controlMode: ControlMode = 'camera',
     realisticSpin = false,
   ): {
     served: boolean;
@@ -247,7 +254,10 @@ export class MatchMode {
     }
 
     const planarSpeed = Math.hypot(paddle.vel.x, paddle.vel.y);
-    const hasSwing = planarSpeed > 0.35 || paddle.vel.z < -2.2 || this.phaseTimer >= 0.28;
+    const hasSwing =
+      controlMode === 'mouse'
+        ? planarSpeed > 1.9
+        : planarSpeed > 0.85 || this.phaseTimer >= 0.34;
     if (!hasSwing) {
       return {
         served: false,
@@ -281,7 +291,7 @@ export class MatchMode {
     paddleVelY = 1.2,
     assistLevel: AssistLevel = 'casual',
     spinKey: ServeSpinKey = 'none',
-    controlMode: ControlMode = 'mouse',
+    controlMode: ControlMode = 'camera',
     realisticSpin = false,
   ): {
     served: boolean;
@@ -410,7 +420,7 @@ export class MatchMode {
     vyPad: number,
     vzPad: number,
     isPerfect = false,
-    assistLevel: AssistLevel = 'casual',
+    _assistLevel: AssistLevel = 'casual',
     spinKey: ServeSpinKey = 'none',
     controlMode: ControlMode = 'mouse',
     realisticSpin = false,
@@ -437,18 +447,7 @@ export class MatchMode {
       -TABLE_HALF_WIDTH * 0.72,
       Math.min(TABLE_HALF_WIDTH * 0.72, ball.pos.x * 0.35 + vxPad * 0.14),
     );
-    let targetDepth = isPerfect ? 0.94 + power * 0.22 : 0.68 + power * 0.30;
-    const isWildMaxPower = power > 0.88 && assistLevel !== 'casual';
-    let faultNetClip = false;
-
-    if (isWildMaxPower && !isPerfect) {
-      const roll = Math.random();
-      if (roll < 0.06) {
-        targetDepth = TABLE_HALF_LENGTH + 0.18; // Wild long serve fault
-      } else if (roll < 0.12) {
-        faultNetClip = true; // Clips into net
-      }
-    }
+    const targetDepth = isPerfect ? 0.94 + power * 0.22 : 0.68 + power * 0.30;
     const targetZ = targetDepth * dirToOpp;
 
     const startPos = {
@@ -473,10 +472,6 @@ export class MatchMode {
     } else {
       const ownBounceZ = (isPerfect ? 0.56 : 0.66) * (isFar ? -1 : 1);
       ball.vel = solveServeVelocity(startPos, ownBounceZ, targetX, targetZ, spin, realisticSpin);
-      if (faultNetClip) {
-        ball.vel.z *= 0.74;
-        ball.vel.y += 0.32;
-      }
     }
 
     ball.pos = startPos;
@@ -494,6 +489,7 @@ export class MatchMode {
 
     this.phase = 'SERVE_IN_FLIGHT';
     this.phaseTimer = 0;
+    this.stallTimer = 0;
     this.rallyHits = 1;
     const highToss = this.isHighToss;
     this.isHighToss = false;
@@ -514,6 +510,7 @@ export class MatchMode {
   markAIServeLaunched(): void {
     this.phase = 'SERVE_IN_FLIGHT';
     this.phaseTimer = 0;
+    this.stallTimer = 0;
     this.rallyHits = 1;
   }
 
@@ -538,8 +535,11 @@ export class MatchMode {
     } else if (this.phase === 'SERVE_TOSS') {
       if (ball.pos.y > this.tossHeightPeak) this.tossHeightPeak = ball.pos.y;
       const tossTimeout = this.isHighToss ? 2.35 : 1.85;
-      // Generous toss window so player can strike cleanly at peak or falling phase
-      if (this.phaseTimer > tossTimeout || ball.pos.y < 0.72) {
+      const landedOnTable =
+        this.phaseTimer > 0.35 &&
+        ball.pos.y <= TABLE_HEIGHT + BALL_RADIUS + 0.015 &&
+        ball.vel.y <= 0.05;
+      if (this.phaseTimer > tossTimeout || ball.pos.y < 0.72 || ball.resting || landedOnTable) {
         this.phase = 'SERVE_READY';
         this.phaseTimer = 0;
         this.isHighToss = false;
@@ -557,8 +557,35 @@ export class MatchMode {
         this.phaseTimer = 0;
       }
     } else if (this.phase === 'RALLY' || this.phase === 'SERVE_IN_FLIGHT') {
-      if (this.phaseTimer > 8.5) {
-        this.awardPoint(ball.lastHitBy === 'player' ? 'ai' : 'player', '回合超时');
+      const outOfPlay =
+        !ball.active ||
+        ball.resting ||
+        (ball.pos.z > 2.35 && ball.vel.z > 0) ||
+        (ball.pos.z < -2.35 && ball.vel.z < 0) ||
+        Math.abs(ball.pos.x) > 1.85;
+
+      if (outOfPlay) {
+        this.resolveDeadBall(ball);
+      } else if (ball.pos.y <= TABLE_HEIGHT + BALL_RADIUS + 0.008 && Math.abs(ball.vel.y) < 0.08) {
+        // Flat rolling across table ends point briskly (~0.12s) regardless of planar speed
+        this.stallTimer += dt * 2.5;
+        if (this.stallTimer >= 0.30) {
+          this.resolveDeadBall(ball);
+        }
+      } else if (
+        ball.pos.y <= TABLE_HEIGHT + BALL_RADIUS + 0.08 &&
+        Math.hypot(ball.vel.x, ball.vel.y, ball.vel.z) < 0.85
+      ) {
+        this.stallTimer += dt;
+        if (this.stallTimer >= 0.30) {
+          this.resolveDeadBall(ball);
+        }
+      } else {
+        this.stallTimer = 0;
+      }
+
+      if ((this.phase === 'RALLY' || this.phase === 'SERVE_IN_FLIGHT') && this.phaseTimer > 3.2) {
+        this.resolveDeadBall(ball);
       }
     }
 
@@ -574,6 +601,7 @@ export class MatchMode {
     }
 
     if (ev.type === 'paddle' && ev.owner) {
+      this.stallTimer = 0;
       if (this.phase === 'SERVE_TOSS' && ev.owner === this.server) {
         this.phase = 'SERVE_IN_FLIGHT';
         this.phaseTimer = 0;
@@ -627,18 +655,42 @@ export class MatchMode {
       const side: 'player' | 'ai' = ev.point.z >= 0 ? 'player' : 'ai';
 
       if (this.phase === 'SERVE_IN_FLIGHT') {
-        if (ball.hitNet && side !== this.server) {
+        const receiverSide: 'player' | 'ai' = this.server === 'player' ? 'ai' : 'player';
+        const serverBounces = this.server === 'player' ? ball.bouncesOnPlayer : ball.bouncesOnAI;
+        const receiverBounces = receiverSide === 'player' ? ball.bouncesOnPlayer : ball.bouncesOnAI;
+
+        if (side === this.server) {
+          if (ball.hitNet) {
+            this.awardPoint(receiverSide, '发球下网');
+            return;
+          }
+          if (serverBounces >= 2) {
+            this.awardPoint(receiverSide, '发球两跳失误');
+            return;
+          }
+          return;
+        }
+
+        if (!this.simplifiedServe && serverBounces < 1) {
+          this.awardPoint(receiverSide, '发球未先跳本方台');
+          return;
+        }
+        if (ball.hitNet) {
           this.triggerLetServe(ball);
           return;
         }
-        const receiverBounces = side === 'player' ? ball.bouncesOnPlayer : ball.bouncesOnAI;
-        if (side !== this.server && receiverBounces >= 2) {
+        if (receiverBounces >= 2) {
           this.awardPoint(this.server, 'ACE 发球得分!');
         }
         return;
       }
 
       if (this.phase === 'RALLY') {
+        if (ball.lastHitBy && side === ball.lastHitBy) {
+          const winner: 'player' | 'ai' = side === 'player' ? 'ai' : 'player';
+          this.awardPoint(winner, side === 'player' ? '下网 / 未过网' : '对方下网!');
+          return;
+        }
         const bouncesOnSide = side === 'player' ? ball.bouncesOnPlayer : ball.bouncesOnAI;
         if (bouncesOnSide >= 2) {
           const winner: 'player' | 'ai' = side === 'player' ? 'ai' : 'player';
@@ -649,40 +701,49 @@ export class MatchMode {
     }
 
     if (ev.type === 'floor') {
-      if (this.phase === 'SERVE_TOSS') {
-        this.phase = 'SERVE_READY';
-        this.phaseTimer = 0;
-        ball.active = false;
+      this.resolveDeadBall(ball);
+    }
+  }
+
+  private resolveDeadBall(ball: BallState): void {
+    this.stallTimer = 0;
+
+    if (this.phase === 'SERVE_TOSS') {
+      this.phase = 'SERVE_READY';
+      this.phaseTimer = 0;
+      ball.active = false;
+      return;
+    }
+
+    if (this.phase === 'SERVE_IN_FLIGHT') {
+      const receiverSide: 'player' | 'ai' = this.server === 'player' ? 'ai' : 'player';
+      const serverBounces = this.server === 'player' ? ball.bouncesOnPlayer : ball.bouncesOnAI;
+      const receiverBounces = receiverSide === 'player' ? ball.bouncesOnPlayer : ball.bouncesOnAI;
+      const legalOwnBounce = this.simplifiedServe || serverBounces >= 1;
+
+      if (ball.hitNet && legalOwnBounce && receiverBounces >= 1) {
+        this.triggerLetServe(ball);
         return;
       }
-
-      if (this.phase === 'SERVE_IN_FLIGHT') {
-        if (ball.hitNet) {
-          this.triggerLetServe(ball);
-          return;
-        }
-        const receiverSide: 'player' | 'ai' = this.server === 'player' ? 'ai' : 'player';
-        const serverBounces = this.server === 'player' ? ball.bouncesOnPlayer : ball.bouncesOnAI;
-        const receiverBounces = receiverSide === 'player' ? ball.bouncesOnPlayer : ball.bouncesOnAI;
-
-        const legalOwnBounce = this.simplifiedServe || serverBounces >= 1;
-        if (legalOwnBounce && receiverBounces >= 1) {
-          this.awardPoint(this.server, 'ACE 发球直接得分!');
-        } else {
-          this.awardPoint(receiverSide, this.server === 'player' ? '发球失误' : '对方发球失误');
-        }
-        return;
+      if (legalOwnBounce && receiverBounces >= 1) {
+        this.awardPoint(this.server, 'ACE 发球直接得分!');
+      } else {
+        this.awardPoint(
+          receiverSide,
+          ball.hitNet ? '发球下网' : this.server === 'player' ? '发球失误' : '对方发球失误',
+        );
       }
+      return;
+    }
 
-      if (this.phase === 'RALLY') {
-        const striker = ball.lastHitBy === 'ai' ? 'ai' : 'player';
-        const defender: 'player' | 'ai' = striker === 'player' ? 'ai' : 'player';
-        const defenderBounces = defender === 'player' ? ball.bouncesOnPlayer : ball.bouncesOnAI;
-        if (defenderBounces >= 1) {
-          this.awardPoint(striker, striker === 'player' ? '漂亮制胜分!' : '对手得分');
-        } else {
-          this.awardPoint(defender, striker === 'player' ? '出界 / 下网' : '对方失误!');
-        }
+    if (this.phase === 'RALLY') {
+      const striker = ball.lastHitBy === 'ai' ? 'ai' : 'player';
+      const defender: 'player' | 'ai' = striker === 'player' ? 'ai' : 'player';
+      const defenderBounces = defender === 'player' ? ball.bouncesOnPlayer : ball.bouncesOnAI;
+      if (defenderBounces >= 1) {
+        this.awardPoint(striker, striker === 'player' ? '漂亮制胜分!' : '对手得分');
+      } else {
+        this.awardPoint(defender, striker === 'player' ? '出界 / 下网' : '对方失误!');
       }
     }
   }
@@ -704,6 +765,7 @@ export class MatchMode {
    */
   awardPoint(winner: 'player' | 'ai', reason?: string): void {
     if (this.phase === 'POINT_END' || this.phase === 'MATCH_OVER') return;
+    this.stallTimer = 0;
 
     if (this.rallyHits > this.longestRally) {
       this.longestRally = this.rallyHits;
@@ -712,35 +774,38 @@ export class MatchMode {
     if (winner === 'player') this.playerScore += 1;
     else this.aiScore += 1;
 
-    this.callbacks.onPointResult?.(winner, this.rallyHits);
-
     const pWin = this.playerScore >= this.targetPoints && this.playerScore - this.aiScore >= 2;
     const aWin = this.aiScore >= this.targetPoints && this.aiScore - this.playerScore >= 2;
+    const deucePt = this.targetPoints - 1;
 
     if (pWin || aWin) {
       this.winner = pWin ? 'player' : 'ai';
       this.phase = 'MATCH_OVER';
       this.phaseTimer = 0;
+    } else {
+      const total = this.playerScore + this.aiScore;
+      if (this.getIsDeuce()) {
+        this.server = this.server === 'player' ? 'ai' : 'player';
+      } else if (total % 2 === 0) {
+        this.server = this.server === 'player' ? 'ai' : 'player';
+      }
+      this.phase = 'POINT_END';
+      this.phaseTimer = 0;
+    }
+
+    // Invoke callbacks AFTER updating phase & server so listeners observe authoritative state
+    this.callbacks.onPointResult?.(winner, this.rallyHits);
+
+    if (pWin || aWin) {
       this.callbacks.onCallout?.({
         text: pWin ? 'VICTORY! 胜利!' : 'DEFEAT 惜败',
         subtext: `${this.playerScore} : ${this.aiScore}`,
         tone: pWin ? 'gold' : 'warn',
         durationMs: 2200,
       });
-      this.callbacks.onMatchOver?.(this.winner, this.playerScore, this.aiScore, this.longestRally);
+      this.callbacks.onMatchOver?.(this.winner!, this.playerScore, this.aiScore, this.longestRally);
       return;
     }
-
-    const total = this.playerScore + this.aiScore;
-    const deucePt = this.targetPoints - 1;
-    if (this.getIsDeuce()) {
-      this.server = this.server === 'player' ? 'ai' : 'player';
-    } else if (total % 2 === 0) {
-      this.server = this.server === 'player' ? 'ai' : 'player';
-    }
-
-    this.phase = 'POINT_END';
-    this.phaseTimer = 0;
 
     if (this.playerScore === deucePt && this.aiScore === deucePt) {
       this.callbacks.onCallout?.({

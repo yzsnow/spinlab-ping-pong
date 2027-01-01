@@ -218,6 +218,11 @@ async function checkUpdatesWithFallback(silent = false) {
 function registerIpcHandlers() {
   ipcMain.handle('app:get-version', () => app.getVersion());
 
+  ipcMain.handle('app:quit', () => {
+    app.quit();
+    return true;
+  });
+
   ipcMain.handle('window:set-fullscreen', (_event, flag) => {
     if (mainWindow && !mainWindow.isDestroyed()) {
       mainWindow.setFullScreen(Boolean(flag));

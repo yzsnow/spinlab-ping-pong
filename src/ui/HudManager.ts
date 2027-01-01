@@ -29,6 +29,7 @@ export interface HudCallbacks {
   onToggleControl: () => void;
   onToggleCameraView: () => void;
   onOpenSettings: () => void;
+  onQuitApp?: () => void;
   onPause: () => void;
   onRestart: () => void;
   onServeClick: () => void;
@@ -163,6 +164,8 @@ export class HudManager {
   private trackingDot = document.getElementById('tracking-dot')!;
   private trackingLabel = document.getElementById('tracking-label')!;
   private pipCollapsed = false;
+  private pipCameraActive = false;
+  private currentControlMode: ControlMode = 'mouse';
 
   public readonly pipCanvas = document.getElementById('pip-canvas') as HTMLCanvasElement;
 
@@ -224,6 +227,7 @@ export class HudManager {
     document.getElementById('btn-open-profile')?.addEventListener('click', () => callbacks.onOpenProfile());
     document.getElementById('btn-open-guide')?.addEventListener('click', () => callbacks.onOpenGuide());
     document.getElementById('btn-lobby-settings')?.addEventListener('click', () => callbacks.onOpenSettings());
+    document.getElementById('btn-lobby-quit')?.addEventListener('click', () => callbacks.onQuitApp?.());
     this.btnLobbyControl.addEventListener('click', () => callbacks.onToggleControl());
 
     // In-game HUD actions
@@ -340,6 +344,10 @@ export class HudManager {
     this.pipAltOverlay.classList.toggle('hidden', settings.controlMode === 'camera');
     this.pipAltTitle.textContent = meta.full;
     this.btnQuickCal.classList.toggle('hidden', settings.controlMode !== 'camera');
+    this.currentControlMode = settings.controlMode;
+    this.pipCameraActive = settings.controlMode === 'camera';
+    this.pipBody.classList.toggle('hidden', this.pipCollapsed || !this.pipCameraActive);
+    this.webcamPip.classList.toggle('compact-mouse', !this.pipCameraActive);
   }
 
   showCallout(event: CalloutEvent): void {
@@ -521,6 +529,15 @@ export class HudManager {
 
     this.trackingDot.className = `status-dot ${snap.tracking.state}`;
     this.trackingLabel.textContent = snap.tracking.label;
+
+    const showCamPip = isVersus || this.currentControlMode === 'camera';
+    if (showCamPip !== this.pipCameraActive) {
+      this.pipCameraActive = showCamPip;
+      this.pipBody.classList.toggle('hidden', this.pipCollapsed || !showCamPip);
+      this.webcamPip.classList.toggle('compact-mouse', !showCamPip);
+      this.pipAltOverlay.classList.toggle('hidden', showCamPip);
+      this.btnQuickCal.classList.toggle('hidden', !showCamPip);
+    }
 
     const showCal = snap.calibrationCountdown !== null;
     this.calOverlay.classList.toggle('hidden', !showCal);

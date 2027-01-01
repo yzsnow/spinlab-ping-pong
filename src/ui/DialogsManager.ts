@@ -21,6 +21,7 @@ export interface DialogsCallbacks {
   onPauseRestart: () => void;
   onPauseOpenSettings: () => void;
   onReturnLobby: () => void;
+  onQuitApp?: () => void;
   onResultNextTour: (nextStageNum: number) => void;
   onResultReplay: () => void;
   onStartVersus?: (cfg: VersusConfig) => void;
@@ -91,6 +92,9 @@ export class DialogsManager {
     document.getElementById('btn-pause-lobby')?.addEventListener('click', () => {
       this.pauseDialog.close();
       callbacks.onReturnLobby();
+    });
+    document.getElementById('btn-pause-quit')?.addEventListener('click', () => {
+      callbacks.onQuitApp?.();
     });
 
     document.getElementById('btn-res-next-tour')?.addEventListener('click', () => {

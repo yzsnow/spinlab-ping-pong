@@ -217,13 +217,18 @@ export class GameEngine {
           this.announceAchievements(unlocked);
         }
 
-        // Trigger 0.4× slow-mo highlight replay on exciting points!
+        // Trigger 0.4× slow-mo highlight replay on genuinely exciting points only!
         if (
           this.settings.replayEnabled &&
           this.mode !== 'tutorial' &&
           this.mode !== 'versus'
         ) {
-          this.replayManager.maybeStartHighlightReplay(rallyHits, isMatchPoint, isMatchOver);
+          if (this.replayManager.maybeStartHighlightReplay(rallyHits, isMatchPoint, isMatchOver)) {
+            this.ballVisuals.clearTrail();
+            this.sceneManager.clearCameraShake();
+          }
+        } else {
+          this.replayManager.resetPointMeta();
         }
       },
       onMatchOver: (winner, playerScore, aiScore, longestRally) => {
@@ -420,7 +425,13 @@ export class GameEngine {
   }
 
   async start(): Promise<void> {
-    this.applyFullscreen(this.settings.fullscreen);
+    if (window.spinlabDesktop) {
+      this.applyFullscreen(this.settings.fullscreen);
+    } else {
+      this.settings.fullscreen = Boolean(document.fullscreenElement);
+      this.callbacks.onSettingsChange({ ...this.settings });
+    }
+    this.sceneManager.setArenaScoreboardVisible(!this.inLobby);
     await this.activateControlHardware(this.settings.controlMode);
     this.activeTourStage = getTournamentStage(this.profile.getData().unlockedTourStage);
 
@@ -472,6 +483,7 @@ export class GameEngine {
     this.sceneManager.setReplayCamera(false);
     this.exitPointerLockSafe();
     this.ball.active = false;
+    this.sceneManager.setArenaScoreboardVisible(false);
     this.sceneManager.applyTableTheme(getTableTheme(this.profile.getData().equippedTheme));
     void this.activateControlHardware(this.settings.controlMode);
     this.emitHud();
@@ -488,10 +500,10 @@ export class GameEngine {
     this.emitHud();
   }
 
-  skipReplay(): void {
-    if (!this.replayManager.isPlaying()) return;
+  private finishReplay(): void {
     this.replayManager.skip();
     this.sceneManager.setReplayCamera(false);
+    this.sceneManager.clearCameraShake();
     this.ballVisuals.clearTrail();
     if (this.pendingResultSummary) {
       const s = this.pendingResultSummary;
@@ -499,6 +511,11 @@ export class GameEngine {
       this.callbacks.onResultSummary(s);
     }
     this.emitHud();
+  }
+
+  skipReplay(): void {
+    if (!this.replayManager.isPlaying() && !this.sceneManager.isReplayCameraActive()) return;
+    this.finishReplay();
   }
 
   startTourStage(stageNumber?: number): void {
@@ -561,13 +578,13 @@ export class GameEngine {
     this.mode = mode;
     this.inLobby = false;
     this.paused = false;
+    this.sceneManager.setArenaScoreboardVisible(true);
     this.feverEnergy = 0;
     this.p2FeverEnergy = 0;
     this.sessionMaxSpeedKmh = 0;
     this.sessionMaxSpinRev = 0;
     this.pendingResultSummary = null;
-    this.replayManager.skip();
-    this.replayManager.resetPointMeta();
+    this.replayManager.resetMatch();
     this.sceneManager.setReplayCamera(false);
     if (mode !== 'versus') this.exitPointerLockSafe();
 
@@ -810,6 +827,7 @@ export class GameEngine {
         (this.matchMode.server === 'player' || this.mode === 'versus')
       ) {
         if (this.matchMode.triggerPlayerToss(this.ball, pad.pos.x, pad.pos.z)) {
+          this.ballVisuals.clearTrail();
           this.handleServeTossVisuals(false);
         }
       } else if (this.matchMode.isTossStrikeWindowOpen()) {
@@ -836,7 +854,7 @@ export class GameEngine {
         }
       }
     } else if (this.mode === 'practice' || this.mode === 'tutorial') {
-      this.practiceMode.fireNow(this.ball);
+      this.practiceMode.fireNow(this.ball, this.getEffectiveRealisticSpin());
     }
   }
 
@@ -897,6 +915,8 @@ export class GameEngine {
     serveSpinLabel: string | null = null,
   ): void {
     const isP2 = this.mode === 'versus' && this.matchMode.server === 'ai';
+    // Prevent same-frame secondary paddle collision from hijacking the legal serve trajectory!
+    this.paddleCooldowns[isP2 ? 'ai' : 'player'] = 0.18;
     if (isP2) this.aiPaddleVis.triggerImpactFlash();
     else this.playerPaddleVis.triggerImpactFlash();
 
@@ -953,6 +973,7 @@ export class GameEngine {
   private advanceTutorialProgress(): void {
     if (this.mode !== 'tutorial') return;
     if (this.tutorialMode.recordProgress(1)) {
+      this.practiceMode.config.paused = true;
       const def = this.tutorialMode.getCurrentDef();
       const reward = this.profile.recordTutorialComplete(def.index, def.rewardCoins);
       this.sound.playAchievementUnlock();
@@ -1007,12 +1028,13 @@ export class GameEngine {
     if (this.replayManager.isPlaying()) {
       const rf = this.replayManager.step(dt);
       if (!rf) {
-        this.skipReplay();
+        this.finishReplay();
         return;
       }
       const fakeBall: BallState = {
         ...this.ball,
         pos: rf.ballPos,
+        vel: rf.ballVel,
         spin: rf.ballSpin,
         active: rf.ballActive,
         fadeOut: 1,
@@ -1042,6 +1064,10 @@ export class GameEngine {
         this.emitHud();
       }
       return;
+    }
+
+    if (this.sceneManager.isReplayCameraActive()) {
+      this.sceneManager.setReplayCamera(false);
     }
 
     const isVersus = this.mode === 'versus';
@@ -1096,7 +1122,7 @@ export class GameEngine {
         isVersus ? null : handFrame,
         {
           assistLevel: this.settings.assistLevel,
-          verticalMagnet: p1Mode === 'camera' && this.settings.verticalMagnet,
+          verticalMagnet: this.settings.verticalMagnet,
           ball: this.ball,
           intercept: incomingIntercept,
           projectPointerToZ: isVersus
@@ -1144,10 +1170,9 @@ export class GameEngine {
     if ((isMatchLike || isTutorialServe) && !this.paddleController.calibration.isCalibrating()) {
       if (
         this.ball.active &&
-        (this.matchMode.phase === 'MATCH_OVER' ||
-          (this.matchMode.phase === 'POINT_END' && this.ball.resting))
+        (this.matchMode.phase === 'MATCH_OVER' || this.matchMode.phase === 'POINT_END')
       ) {
-        const nextFade = Math.max(0, (this.ball.fadeOut ?? 1) - dt * 1.8);
+        const nextFade = Math.max(0, (this.ball.fadeOut ?? 1) - dt * 2.8);
         this.ball.fadeOut = nextFade;
         if (nextFade <= 0.02) {
           this.ball.active = false;
@@ -1161,6 +1186,14 @@ export class GameEngine {
         return;
       }
 
+      if (isTutorialServe) {
+        this.matchMode.server = 'player';
+        if (this.matchMode.phase === 'POINT_END') {
+          this.matchMode.phase = 'SERVE_READY';
+          this.ball.active = false;
+        }
+      }
+
       const activeServerPad =
         isVersus && this.matchMode.server === 'ai' && p2Update ? p2Update.paddle : playerPaddle;
       const { requestAIServe } = this.matchMode.tick(dt, this.ball, activeServerPad.pos.x);
@@ -1170,6 +1203,8 @@ export class GameEngine {
         requestAIServe &&
         this.aiOpponent.performServe(this.ball, aiDiff, effectiveRealSpin)
       ) {
+        this.replayManager.resetPointMeta();
+        this.ballVisuals.clearTrail();
         this.matchMode.markAIServeLaunched();
         this.aiPaddleVis.triggerImpactFlash();
         this.sound.playPaddleHit(6.5, 4);
@@ -1195,6 +1230,8 @@ export class GameEngine {
               serverIsP2 ? Boolean(p2Update?.highToss) : highToss,
             )
           ) {
+            this.replayManager.resetPointMeta();
+            this.ballVisuals.clearTrail();
             this.handleServeTossVisuals(serverIsP2 ? Boolean(p2Update?.highToss) : highToss);
           }
         }
@@ -1255,9 +1292,9 @@ export class GameEngine {
         );
       }
     } else if (this.mode === 'arcade') {
-      this.arcadeMode.tick(dt, this.ball);
+      this.arcadeMode.tick(dt, this.ball, effectiveRealSpin);
     } else if (this.mode === 'practice') {
-      this.practiceMode.tick(dt, this.ball);
+      this.practiceMode.tick(dt, this.ball, effectiveRealSpin);
       if (this.practiceMode.stats.streak >= 10) {
         const unlocked = this.profile.recordPracticeStreak(this.practiceMode.stats.streak);
         this.announceAchievements(unlocked);
@@ -1267,7 +1304,7 @@ export class GameEngine {
         const presets: SpinPreset[] = ['backspin', 'leftspin', 'rightspin', 'topspin'];
         this.practiceMode.applyPreset(presets[this.tutorialSpinIdx % presets.length]);
       }
-      this.practiceMode.tick(dt, this.ball);
+      this.practiceMode.tick(dt, this.ball, effectiveRealSpin);
     }
 
     // 4. Fixed physics loop
@@ -1307,6 +1344,9 @@ export class GameEngine {
         const prevPos = vec3Clone(this.ball.pos);
         integrateBallRK4(this.ball.pos, this.ball.vel, this.ball.spin, FIXED_DT, effectiveRealSpin);
 
+        const isDeadPhase =
+          isMatchLike &&
+          (this.matchMode.phase === 'POINT_END' || this.matchMode.phase === 'MATCH_OVER');
         const colRes = stepCollisions({
           ball: this.ball,
           prevBallPos: prevPos,
@@ -1319,14 +1359,16 @@ export class GameEngine {
           isP2Human: isVersus,
           p2FeverReady: isVersus && this.isFeverReady('ai'),
           ignorePlayerPaddle:
-            (isMatchLike || isTutorialServe) &&
-            this.matchMode.phase === 'SERVE_TOSS' &&
-            !this.matchMode.isTossStrikeWindowOpen(),
-          ignoreAIPaddle:
-            isVersus &&
-            this.matchMode.phase === 'SERVE_TOSS' &&
-            !this.matchMode.isTossStrikeWindowOpen(),
+            isDeadPhase ||
+            ((isMatchLike || isTutorialServe) &&
+              (this.matchMode.phase === 'SERVE_TOSS' || this.matchMode.phase === 'SERVE_READY')),
+          ignoreAIPaddle: isDeadPhase
+            ? true
+            : isVersus
+              ? this.matchMode.phase === 'SERVE_TOSS' || this.matchMode.phase === 'SERVE_READY'
+              : this.ball.bouncesOnAI < 1 || this.ball.lastHitBy === 'ai',
           realisticSpin: effectiveRealSpin,
+          isDeadBall: isDeadPhase,
           subDt: FIXED_DT,
         });
         this.netCooldown = colRes.netCooldown;
@@ -1337,7 +1379,7 @@ export class GameEngine {
             this.matchMode.handleCollisionEvent(ev, this.ball);
           } else if (isTutorialServe) {
             if (
-              ev.type === 'table' &&
+              (ev.type === 'table' || ev.type === 'table_edge') &&
               ev.point.z < 0 &&
               this.ball.bouncesOnPlayer >= 1 &&
               !this.tutorialServeCounted
@@ -1355,9 +1397,14 @@ export class GameEngine {
                 });
               }
             }
-            if (ev.type === 'floor' || (ev.type === 'table' && ev.point.z < 0 && this.ball.bouncesOnAI >= 1)) {
+            if (
+              ev.type === 'floor' ||
+              ((ev.type === 'table' || ev.type === 'table_edge') &&
+                (ev.point.z < 0 || this.ball.bouncesOnPlayer >= 2 || (this.ball.hitNet && ev.point.z >= 0)))
+            ) {
               this.ball.active = false;
               this.matchMode.phase = 'SERVE_READY';
+              this.matchMode.server = 'player';
             }
           } else if (this.mode === 'arcade') {
             this.arcadeMode.handleCollisionEvent(ev, this.ball);
@@ -1458,7 +1505,11 @@ export class GameEngine {
           this.matchMode.getIsDeuce() ||
           this.matchMode.phase === 'MATCH_OVER',
       );
-      this.refereeVis.update(dt, this.ball.pos.z);
+      const refereeTrackBall =
+        (this.matchMode.phase === 'RALLY' || this.matchMode.phase === 'SERVE_IN_FLIGHT') &&
+        this.ball.active &&
+        !this.ball.resting;
+      this.refereeVis.update(dt, this.ball.pos.z, refereeTrackBall);
       this.sceneManager.updateArenaScoreboard(
         isVersus ? 'P1' : 'YOU',
         this.matchMode.playerScore,

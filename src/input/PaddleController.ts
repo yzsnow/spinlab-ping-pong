@@ -377,10 +377,10 @@ export class PaddleController {
         this.sampleBuffer = [];
       }
     } else {
-      // Desktop Mouse (`mouse`) — vertical magnet is STRICTLY DISABLED in mouse mode!
+      // Desktop Mouse (`mouse`) — supports optional vertical & short-ball depth magnet!
       this.isCoasting = false;
       const isPowerSwing = this.mouseLeftDown || this.swingTimer > 0;
-      const targetZ = isPowerSwing ? baseZ + forwardSign * 0.08 : baseZ;
+      let targetZ = isPowerSwing ? baseZ + forwardSign * 0.12 : baseZ;
 
       let targetX: number;
       let targetY: number;
@@ -393,6 +393,22 @@ export class PaddleController {
         const rawX = this.pointerX * 0.98 * sens;
         targetX = clamp(isFarSide ? -rawX : rawX, PLAYER_BOUNDS.minX, PLAYER_BOUNDS.maxX);
         targetY = clamp(1.04 - this.pointerY * 0.44 * sens, PLAYER_BOUNDS.minY, PLAYER_BOUNDS.maxY);
+      }
+
+      if (verticalMagnet) {
+        targetY = this.applyVerticalMagnet(targetX, targetY, assistLevel, intercept);
+        const b = options?.ball;
+        if (
+          b &&
+          b.active &&
+          !isFarSide &&
+          b.vel.z > 0.25 &&
+          b.bouncesOnPlayer >= 1 &&
+          b.pos.z > 0.65 &&
+          b.pos.z < baseZ
+        ) {
+          targetZ = clamp(b.pos.z + 0.08, 1.12, targetZ);
+        }
       }
 
       const lerpAmt = this.pointerActive ? Math.min(1, dt * 42) : 0.1;
@@ -438,10 +454,10 @@ export class PaddleController {
         const isPowerSwing = this.mouseLeftDown || this.swingTimer > 0;
         const lateralSpeed = Math.hypot(vx, vy);
         if (isPowerSwing) {
-          vy = Math.max(vy, 3.6);
-          vz = forwardSign * Math.max(Math.abs(vz), 6.2 + Math.min(4.8, lateralSpeed * 0.4));
+          if (vy > -0.35) vy = Math.max(vy, 1.15);
+          vz = forwardSign * Math.max(Math.abs(vz), 5.4 + Math.min(2.6, lateralSpeed * 0.25));
         } else {
-          vz = forwardSign * Math.max(Math.abs(vz), 3.6 + Math.min(4.6, lateralSpeed * 0.42));
+          vz = forwardSign * Math.max(Math.abs(vz), 3.6 + Math.min(2.6, lateralSpeed * 0.26));
         }
       } else {
         const planarSpeed = Math.hypot(vx, vy);
@@ -478,11 +494,11 @@ export class PaddleController {
     if (
       intercept &&
       intercept.time > 0 &&
-      intercept.time <= 0.48 &&
-      Math.abs(x - intercept.pos.x) <= 0.36
+      intercept.time <= 0.60 &&
+      Math.abs(x - intercept.pos.x) <= 0.46
     ) {
-      const vMag = assistLevel === 'casual' ? 0.62 : 0.42;
-      const idealY = clamp(intercept.pos.y, 0.80, 1.32);
+      const vMag = assistLevel === 'casual' ? 0.78 : 0.54;
+      const idealY = clamp(intercept.pos.y, 0.78, 1.38);
       return y * (1 - vMag) + idealY * vMag;
     }
     return y;

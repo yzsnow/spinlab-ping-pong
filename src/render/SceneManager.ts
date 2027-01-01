@@ -178,6 +178,7 @@ export class SceneManager {
   private ledCanvas!: HTMLCanvasElement;
   private ledCtx!: CanvasRenderingContext2D;
   private ledTex!: THREE.CanvasTexture;
+  private ledScoreboardGroup = new THREE.Group();
   private lastLedKey = '';
   private dummyObj = new THREE.Object3D();
 
@@ -268,12 +269,20 @@ export class SceneManager {
   setReplayCamera(active: boolean, ballPos?: { x: number; y: number; z: number }): void {
     this.replayMode = active;
     if (active && ballPos) {
-      this.targetCamPos.set(1.92, 1.48, ballPos.z * 0.35 + 0.95);
-      this.targetLookAt.set(ballPos.x * 0.35, Math.max(0.84, ballPos.y * 0.88), ballPos.z * 0.55);
+      this.targetCamPos.set(1.85, 1.46, 0.95);
+      this.targetLookAt.set(ballPos.x * 0.25, Math.max(0.84, ballPos.y * 0.82), ballPos.z * 0.45);
       this.targetFov = 42;
     } else if (!active) {
       this.setCameraView(this.currentView, false);
     }
+  }
+
+  isReplayCameraActive(): boolean {
+    return this.replayMode;
+  }
+
+  clearCameraShake(): void {
+    this.camShake = 0;
   }
 
   triggerCrowdCheer(): void {
@@ -510,12 +519,15 @@ export class SceneManager {
     const screenMat = new THREE.MeshBasicMaterial({ map: this.ledTex });
 
     const frame = new THREE.Mesh(new THREE.BoxGeometry(2.65, 0.86, 0.14), frameMat);
-    frame.position.set(0, 2.38, -4.35);
-    this.scene.add(frame);
-
     const screen = new THREE.Mesh(new THREE.PlaneGeometry(2.50, 0.76), screenMat);
-    screen.position.set(0, 2.38, -4.27);
-    this.scene.add(screen);
+    screen.position.set(0, 0, 0.08);
+    this.ledScoreboardGroup.position.set(0, 1.88, -4.85);
+    this.ledScoreboardGroup.add(frame, screen);
+    this.scene.add(this.ledScoreboardGroup);
+  }
+
+  setArenaScoreboardVisible(visible: boolean): void {
+    this.ledScoreboardGroup.visible = visible;
   }
 
   updateArenaScoreboard(

@@ -71,6 +71,7 @@ describe('MatchMode ITTF 11-point rules', () => {
     match.aiScore = 3;
     match.server = 'player';
     match.phase = 'SERVE_IN_FLIGHT';
+    ball.bouncesOnPlayer = 1;
     ball.hitNet = true;
 
     match.handleCollisionEvent(

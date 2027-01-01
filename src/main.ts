@@ -11,6 +11,21 @@ function bootstrap(): void {
 
   let engine!: GameEngine;
   let lastMatchOver = false;
+  let hud!: HudManager;
+
+  const quitGame = () => {
+    if (window.spinlabDesktop?.quitApp) {
+      void window.spinlabDesktop.quitApp();
+    } else {
+      window.close();
+      hud.showCallout({
+        text: '浏览器预览模式',
+        subtext: '请直接关闭当前标签页；桌面端点击将立即退出应用',
+        tone: 'info',
+        durationMs: 1800,
+      });
+    }
+  };
 
   const settingsModal = new SettingsModal({
     onChange: (patch) => {
@@ -41,11 +56,12 @@ function bootstrap(): void {
       settingsModal.open();
     },
     onReturnLobby: () => engine.openLobby(),
+    onQuitApp: quitGame,
     onResultNextTour: (nextStage) => engine.startTourStage(nextStage),
     onResultReplay: () => engine.restartCurrentMode(),
   });
 
-  const hud = new HudManager({
+  hud = new HudManager({
     onModeChange: (mode) => engine.setMode(mode),
     onStartTour: () => engine.startTourStage(),
     onOpenTourSelect: () => dialogs.openTourSelector(engine.profile.getData()),
@@ -65,6 +81,7 @@ function bootstrap(): void {
       settingsModal.sync(engine.settings);
       settingsModal.open();
     },
+    onQuitApp: quitGame,
     onPause: () => {
       engine.setPaused(true);
       dialogs.openPause();

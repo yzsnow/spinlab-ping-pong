@@ -6,7 +6,7 @@ import type {
   PracticeStats,
   SpinPreset,
 } from '../types';
-import { TABLE_HALF_WIDTH } from '../physics/constants';
+import { BALL_RADIUS, TABLE_HALF_WIDTH, TABLE_HEIGHT } from '../physics/constants';
 import { solveShotVelocity } from '../physics/TrajectoryPredictor';
 
 const DEFAULT_CONFIG: PracticeConfig = {
@@ -33,6 +33,8 @@ export class PracticeMode {
   };
 
   private timer = 0.65;
+  private stallTimer = 0;
+  private ballAge = 0;
   private alternatingSign = 1;
   private playerHitCurrentBall = false;
   private ballLandedOnAISide = false;
@@ -53,6 +55,8 @@ export class PracticeMode {
     };
     this.recentSpeeds = [];
     this.timer = 0.4;
+    this.stallTimer = 0;
+    this.ballAge = 0;
   }
 
   applyPreset(preset: SpinPreset): void {
@@ -75,23 +79,55 @@ export class PracticeMode {
     }
   }
 
-  fireNow(ball: BallState): void {
-    this.launchBall(ball);
+  fireNow(ball: BallState, realisticSpin = false): void {
+    this.launchBall(ball, realisticSpin);
     this.timer = this.config.intervalSec;
   }
 
-  tick(dt: number, ball: BallState): void {
+  tick(dt: number, ball: BallState, realisticSpin = false): void {
     if (this.config.paused) return;
-    if (!ball.active) {
+    if (ball.active) {
+      this.ballAge += dt;
+      const outOfPlay =
+        ball.resting ||
+        this.ballAge >= 3.0 ||
+        (ball.pos.z > 2.35 && ball.vel.z > 0) ||
+        (ball.pos.z < -2.35 && ball.vel.z < 0) ||
+        Math.abs(ball.pos.x) > 1.85;
+      if (outOfPlay) {
+        this.finalizeBall(ball);
+        return;
+      }
+      if (ball.pos.y <= TABLE_HEIGHT + BALL_RADIUS + 0.008 && Math.abs(ball.vel.y) < 0.08) {
+        this.stallTimer += dt * 2.5;
+        if (this.stallTimer >= 0.28) {
+          this.finalizeBall(ball);
+          return;
+        }
+      } else if (
+        ball.pos.y <= TABLE_HEIGHT + BALL_RADIUS + 0.08 &&
+        Math.hypot(ball.vel.x, ball.vel.y, ball.vel.z) < 0.8
+      ) {
+        this.stallTimer += dt;
+        if (this.stallTimer >= 0.28) {
+          this.finalizeBall(ball);
+          return;
+        }
+      } else {
+        this.stallTimer = 0;
+      }
+    } else {
+      this.stallTimer = 0;
+      this.ballAge = 0;
       this.timer -= dt;
       if (this.timer <= 0) {
-        this.launchBall(ball);
+        this.launchBall(ball, realisticSpin);
         this.timer = this.config.intervalSec;
       }
     }
   }
 
-  private launchBall(ball: BallState): void {
+  private launchBall(ball: BallState, realisticSpin = false): void {
     let targetX = 0;
     if (this.config.placement === 'alternating') {
       this.alternatingSign *= -1;
@@ -129,7 +165,7 @@ export class PracticeMode {
     const flightTime = Math.max(0.42, Math.min(0.82, 2.6 / (Math.max(20, this.config.speedKmh) * 0.095)));
 
     ball.pos = { ...startPos };
-    ball.vel = solveShotVelocity(startPos, targetX, targetZ, spin, flightTime, 0.095);
+    ball.vel = solveShotVelocity(startPos, targetX, targetZ, spin, flightTime, 0.095, realisticSpin);
     ball.spin = spin;
     ball.active = true;
     ball.resting = false;
@@ -139,15 +175,20 @@ export class PracticeMode {
     ball.bouncesOnAI = 0;
     ball.hitNet = false;
     ball.isServeBall = false;
+    ball.isFeverShot = false;
+    ball.isPerfectServe = false;
 
     this.playerHitCurrentBall = false;
     this.ballLandedOnAISide = false;
+    this.stallTimer = 0;
+    this.ballAge = 0;
     this.stats.totalFed += 1;
   }
 
   handleCollisionEvent(ev: CollisionEvent, ball: BallState): void {
     if (ev.type === 'paddle' && ev.owner === 'player') {
       this.playerHitCurrentBall = true;
+      this.ballAge = 0;
       const kmh = Math.hypot(ball.vel.x, ball.vel.y, ball.vel.z) * 3.6;
       const rev = (ev.spinMag ?? 0) / (2 * Math.PI);
       this.recentSpeeds.push(kmh);
@@ -161,34 +202,52 @@ export class PracticeMode {
       return;
     }
 
-    if ((ev.type === 'table' || ev.type === 'table_edge') && this.playerHitCurrentBall) {
+    if (ev.type === 'table' || ev.type === 'table_edge') {
+      if (!this.playerHitCurrentBall) {
+        if (ball.bouncesOnPlayer >= 2) {
+          this.finalizeBall(ball);
+        }
+        return;
+      }
       if (ev.point.z < 0) {
         this.ballLandedOnAISide = true;
+        if (ball.bouncesOnAI >= 2) {
+          this.finalizeBall(ball);
+        }
+      } else {
+        // Player hit ball back onto own side
+        this.finalizeBall(ball);
       }
       return;
     }
 
     if (ev.type === 'floor') {
-      const success = this.playerHitCurrentBall && this.ballLandedOnAISide;
-      this.stats.recentAttempts.push(success);
-      if (this.stats.recentAttempts.length > 10) this.stats.recentAttempts.shift();
-
-      if (success) {
-        this.stats.streak += 1;
-        if (this.stats.streak % 5 === 0) {
-          this.callbacks.onCallout?.({
-            text: `连回 ${this.stats.streak} 拍!`,
-            subtext: '手感火热',
-            tone: 'good',
-            durationMs: 900,
-          });
-        }
-      } else {
-        this.stats.streak = 0;
-      }
-
-      ball.active = false;
-      this.timer = Math.min(this.timer, 0.85);
+      this.finalizeBall(ball);
     }
+  }
+
+  private finalizeBall(ball: BallState): void {
+    this.stallTimer = 0;
+    this.ballAge = 0;
+    const success = this.playerHitCurrentBall && this.ballLandedOnAISide;
+    this.stats.recentAttempts.push(success);
+    if (this.stats.recentAttempts.length > 10) this.stats.recentAttempts.shift();
+
+    if (success) {
+      this.stats.streak += 1;
+      if (this.stats.streak % 5 === 0) {
+        this.callbacks.onCallout?.({
+          text: `连回 ${this.stats.streak} 拍!`,
+          subtext: '手感火热',
+          tone: 'good',
+          durationMs: 900,
+        });
+      }
+    } else {
+      this.stats.streak = 0;
+    }
+
+    ball.active = false;
+    this.timer = Math.min(this.timer, 0.85);
   }
 }

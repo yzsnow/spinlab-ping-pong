@@ -1,7 +1,12 @@
 import type { AIDifficulty, AISpinStyle, BallState, PaddleState } from '../types';
 import { vec3Copy, vec3Normalize } from '../physics/BallPhysics';
 import { PADDLE_RADIUS, TABLE_HALF_WIDTH } from '../physics/constants';
-import { predictInterceptAtZ, solveServeVelocity, solveShotVelocity } from '../physics/TrajectoryPredictor';
+import {
+  predictInterceptAtZ,
+  predictTableLanding,
+  solveServeVelocity,
+  solveShotVelocity,
+} from '../physics/TrajectoryPredictor';
 
 interface AIProfile {
   maxSpeed: number;
@@ -107,14 +112,14 @@ export class AIOpponent {
     const profile = AI_PROFILES[difficulty];
     const startX = (Math.random() - 0.5) * 0.48;
     const targetX = (Math.random() - 0.5) * TABLE_HALF_WIDTH * 1.1;
-    let targetZ = 0.62 + Math.random() * 0.34; // Always lands safely in-bounds on player side
+    let targetZ = 0.74 + Math.random() * 0.30; // Lands comfortably deep in player hitting zone
 
     // Fancy serves tailored to AI spinStyle & difficulty
     let spin = { x: 0, y: 0, z: 0 };
     const strength = 0.72 + profile.spinBias * 0.45;
     if (this.spinStyle === 'chopper') {
       spin = { x: -58 * strength, y: (Math.random() - 0.5) * 28, z: 0 };
-      targetZ = 0.52 + Math.random() * 0.24; // Short heavy backspin serve
+      targetZ = 0.66 + Math.random() * 0.22; // Short heavy backspin serve
     } else if (this.spinStyle === 'sidespin') {
       const dir = Math.random() > 0.5 ? 1 : -1;
       spin = { x: (Math.random() - 0.3) * 32, y: dir * 78 * strength, z: 0 };
@@ -149,6 +154,8 @@ export class AIOpponent {
     ball.bouncesOnPlayer = 0;
     ball.hitNet = false;
     ball.isServeBall = true;
+    ball.isFeverShot = false;
+    ball.isPerfectServe = false;
 
     this.paddle.pos = { x: startX, y: 1.04, z: -1.36 };
     this.paddle.vel = { x: 0, y: 0, z: 4.5 };
@@ -164,9 +171,9 @@ export class AIOpponent {
     const profile = AI_PROFILES[difficulty];
     const incomingSpinX = ball.spin.x;
     const incomingSpinY = ball.spin.y;
-    const spread = difficulty === 'rookie' ? 0.28 : difficulty === 'club' ? 0.46 : difficulty === 'pro' ? 0.64 : 0.74;
+    const spread = difficulty === 'rookie' ? 0.30 : difficulty === 'club' ? 0.46 : difficulty === 'pro' ? 0.62 : 0.72;
     let targetX = (Math.random() * 2 - 1) * TABLE_HALF_WIDTH * spread;
-    let targetZ = 0.56 + Math.random() * 0.44; // Safe in-bounds landing zone on player half
+    let targetZ = 0.76 + Math.random() * 0.38; // Inviting deep landing zone on player half
 
     // When realisticSpin is enabled, heavy player spin realistically deflects AI returns!
     if (realisticSpin) {
@@ -180,8 +187,9 @@ export class AIOpponent {
               : 0.1;
       targetX += clamp(incomingSpinY / 95, -1.2, 1.2) * 0.28 * errorScale;
       targetZ += clamp(-incomingSpinX / 95, -1.0, 1.0) * 0.22 * errorScale;
-      targetX = clamp(targetX, -TABLE_HALF_WIDTH * 1.12, TABLE_HALF_WIDTH * 1.12);
-      targetZ = clamp(targetZ, 0.36, 1.48);
+      const maxWidthRatio = difficulty === 'rookie' ? 1.04 : 0.98;
+      targetX = clamp(targetX, -TABLE_HALF_WIDTH * maxWidthRatio, TABLE_HALF_WIDTH * maxWidthRatio);
+      targetZ = clamp(targetZ, 0.42, 1.38);
     }
 
     const isHighBall = ball.pos.y > 1.14 && Math.random() < profile.smashChance;
@@ -206,25 +214,22 @@ export class AIOpponent {
 
     let baseFlight =
       difficulty === 'rookie'
-        ? 0.94
+        ? 0.76
         : difficulty === 'club'
-          ? 0.79
+          ? 0.64
           : difficulty === 'pro'
-            ? 0.65
-            : 0.54;
+            ? 0.54
+            : 0.46;
     if (this.spinStyle === 'fast_drive') baseFlight *= 0.88;
     if (this.spinStyle === 'chopper') baseFlight *= 1.12;
     const flightTime = isHighBall ? baseFlight * 0.85 : baseFlight * (0.94 + Math.random() * 0.12);
     const clearance = difficulty === 'rookie' || difficulty === 'club' ? 0.115 : isHighBall ? 0.065 : 0.095;
 
-    const solveSpin = realisticSpin
-      ? { x: spin.x * 0.3, y: spin.y * 0.3, z: 0 }
-      : spin;
     ball.vel = solveShotVelocity(
       ball.pos,
       targetX,
       targetZ,
-      solveSpin,
+      spin,
       flightTime,
       clearance,
       realisticSpin,
@@ -261,23 +266,42 @@ export class AIOpponent {
 
       this.reactionTimer = Math.max(0, this.reactionTimer - dt);
       if (this.reactionTimer <= 0) {
-        const intercept = predictInterceptAtZ(
-          ball.pos,
-          ball.vel,
-          ball.spin,
-          this.lockedStrikeZ,
-          1.3,
-          1 / 120,
-          realisticSpin,
-        );
-        if (intercept) {
-          this.targetPos.x = clamp(
-            intercept.pos.x + this.aimOffsetX,
-            -profile.reachX,
-            profile.reachX,
+        let canIntercept = true;
+        if (ball.bouncesOnAI < 1) {
+          const landing = predictTableLanding(ball.pos, ball.vel, ball.spin, 1.5, 1 / 120, realisticSpin);
+          if (!landing || !landing.onTable || landing.z >= 0) {
+            // Ball is heading long/wide out of bounds or short into net: watch safely, never volley!
+            canIntercept = false;
+            this.targetPos.x = clamp(ball.pos.x * 0.4, -0.5, 0.5);
+            this.targetPos.y = 1.02;
+            this.targetPos.z = -1.72;
+          } else {
+            this.lockedStrikeZ = clamp(Math.min(landing.z - 0.26, -1.42), -1.92, -1.38);
+          }
+        }
+
+        if (canIntercept) {
+          const intercept = predictInterceptAtZ(
+            ball.pos,
+            ball.vel,
+            ball.spin,
+            this.lockedStrikeZ,
+            1.3,
+            1 / 120,
+            realisticSpin,
           );
-          this.targetPos.y = clamp(intercept.pos.y + this.aimOffsetY, 0.78, 1.48);
-          this.targetPos.z = intercept.time < 0.09 ? this.lockedStrikeZ + 0.12 : this.lockedStrikeZ;
+          if (intercept) {
+            this.targetPos.x = clamp(
+              intercept.pos.x + this.aimOffsetX,
+              -profile.reachX,
+              profile.reachX,
+            );
+            this.targetPos.y = clamp(intercept.pos.y + this.aimOffsetY, 0.78, 1.48);
+            this.targetPos.z =
+              ball.bouncesOnAI >= 1 && intercept.time < 0.09
+                ? Math.min(-1.38, this.lockedStrikeZ + 0.10)
+                : this.lockedStrikeZ;
+          }
         }
       }
     } else {

@@ -142,16 +142,7 @@ function applyPlayerAssist(
   isFarSideP2 = false,
 ): void {
   const dirToOpponent = isFarSideP2 ? 1 : -1; // near P1 shoots to -Z; far P2 shoots to +Z
-  const blend = isFeverSmash
-    ? 1.0
-    : realisticSpin
-      ? assistLevel === 'casual'
-        ? 0.72
-        : 0.62
-      : assistLevel === 'casual'
-        ? 0.98
-        : 0.92;
-  if (blend <= 0) return;
+  const blend = 1.0;
 
   // Compute player-generated spin from paddle brush
   const brushSpinX = Math.max(-110, Math.min(100, paddleVel.y * 14 * dirToOpponent));
@@ -173,9 +164,9 @@ function applyPlayerAssist(
     paddleVel.y,
     dirToOpponent < 0 ? Math.min(0, paddleVel.z) : Math.max(0, paddleVel.z),
   );
-  const aimOffset = paddleVel.x * 0.16;
+  const aimOffset = Math.max(-0.52, Math.min(0.52, paddleVel.x * 0.11));
   const naturalX = ball.pos.x * 0.45 + aimOffset;
-  const clampedTargetX = Math.max(-TABLE_HALF_WIDTH * 0.84, Math.min(TABLE_HALF_WIDTH * 0.84, naturalX));
+  const clampedTargetX = Math.max(-TABLE_HALF_WIDTH * 0.78, Math.min(TABLE_HALF_WIDTH * 0.78, naturalX));
 
   // Arcade target magnetism: gently guide shots aimed near a glowing target right through its center!
   if (!isFarSideP2 && targets && targets.length > 0) {
@@ -231,65 +222,56 @@ function applyPlayerAssist(
     return;
   }
 
-  // Relaxed, readable rally tempo + slight risk-reward excitement on wild max-power swings!
-  const powerRatio = Math.max(0, Math.min(1, (swingPower - 2.6) / 7.8));
-  const isWildMaxPower = powerRatio > 0.88 && assistLevel !== 'casual';
-  const targetSpeed = 4.4 + powerRatio * 3.5;
+  // Relaxed, readable rally tempo with crisp speed & deeper placement on hard swings
+  const powerRatio = Math.max(0, Math.min(1, (swingPower - 3.2) / 10.5));
+  const targetSpeed = 5.2 + powerRatio * 4.0;
 
-  let targetDepth = Math.max(0.52, Math.min(TABLE_HALF_LENGTH - 0.20, 0.70 + powerRatio * 0.44));
+  let targetDepth = Math.max(0.52, Math.min(TABLE_HALF_LENGTH - 0.22, 0.66 + powerRatio * 0.44));
   let netClearance = 0.105;
   let finalTargetX = clampedTargetX;
-
-  if (isWildMaxPower) {
-    const riskRoll = Math.random();
-    if (riskRoll < 0.07) {
-      targetDepth = TABLE_HALF_LENGTH + 0.12;
-    } else if (riskRoll < 0.13) {
-      netClearance = 0.024;
-    } else if (riskRoll < 0.18) {
-      finalTargetX = Math.sign(clampedTargetX || 1) * (TABLE_HALF_WIDTH - 0.012);
-    }
-  }
   let targetZ = targetDepth * dirToOpponent;
 
   let spinVyOffset = 0;
   let solveSpin = ball.spin;
   if (realisticSpin && incomingSpin) {
-    const spinPenaltyScale = assistLevel === 'casual' ? 0.5 : 1.0;
+    const spinPenaltyScale = assistLevel === 'casual' ? 0.34 : 0.54;
     const incomingTop = incomingSpin.x * -dirToOpponent; // >0 = topspin coming at hitter
-    if (incomingTop < -15) {
-      const backAmt = Math.min(1, Math.abs(incomingTop) / 95);
-      const liftCounter = Math.max(0, Math.min(1, (paddleVel.y - 0.6) / 3.8));
+    if (incomingTop < -20) {
+      const backAmt = Math.min(1, (Math.abs(incomingTop) - 15) / 100);
+      const liftCounter = Math.max(0, Math.min(1, (paddleVel.y - 0.25) / 3.2));
       const netEat = backAmt * (1 - liftCounter) * spinPenaltyScale;
-      spinVyOffset -= netEat * 0.65;
-      targetZ -= netEat * 0.34 * dirToOpponent;
-    } else if (incomingTop > 15) {
-      const topAmt = Math.min(1, incomingTop / 95);
-      const pressCounter = Math.max(0, Math.min(1, (1.0 - paddleVel.y) / 3.2));
+      spinVyOffset -= netEat * 0.26;
+      targetDepth = Math.max(0.36, targetDepth - netEat * 0.14);
+      netClearance = Math.max(0.036, netClearance - netEat * 0.04);
+    } else if (incomingTop > 20) {
+      const topAmt = Math.min(1, (incomingTop - 15) / 100);
+      const pressCounter = Math.max(0, Math.min(1, (1.5 - paddleVel.y) / 3.0));
       const netEat = topAmt * (1 - pressCounter) * spinPenaltyScale;
-      spinVyOffset += netEat * 0.55;
-      targetZ += netEat * 0.32 * dirToOpponent;
+      netClearance += netEat * 0.06;
+      spinVyOffset += netEat * 0.05;
+      targetDepth = Math.min(
+        TABLE_HALF_LENGTH - (assistLevel === 'casual' ? 0.14 : 0.07),
+        targetDepth + netEat * 0.14,
+      );
     }
+    targetZ = targetDepth * dirToOpponent;
 
-    if (Math.abs(incomingSpin.y) > 15) {
-      const sideAmt = Math.max(-1.2, Math.min(1.2, incomingSpin.y / 90));
-      const counter = Math.max(-1, Math.min(1, paddleVel.x / 3.6));
-      const residual = sideAmt + counter * 0.65;
+    if (Math.abs(incomingSpin.y) > 20) {
+      const sideAmt = Math.max(-1.0, Math.min(1.0, incomingSpin.y / 105));
+      const counter = Math.max(-1, Math.min(1, paddleVel.x / 3.4));
+      const residual = sideAmt + counter * 0.75;
+      const maxOutRatio = assistLevel === 'casual' ? 0.88 : 0.94;
       finalTargetX = Math.max(
-        -TABLE_HALF_WIDTH * 1.18,
-        Math.min(TABLE_HALF_WIDTH * 1.18, finalTargetX + residual * 0.38 * spinPenaltyScale),
+        -TABLE_HALF_WIDTH * maxOutRatio,
+        Math.min(TABLE_HALF_WIDTH * maxOutRatio, finalTargetX + residual * 0.18 * spinPenaltyScale),
       );
     }
 
-    solveSpin = {
-      x: ball.spin.x * 0.25,
-      y: ball.spin.y * 0.25,
-      z: 0,
-    };
+    solveSpin = ball.spin;
   }
 
   const horizDist = Math.hypot(finalTargetX - ball.pos.x, targetZ - ball.pos.z);
-  const flightTime = Math.max(0.38, Math.min(0.76, horizDist / targetSpeed));
+  const flightTime = Math.max(0.32, Math.min(0.64, horizDist / targetSpeed));
   const idealVel = solveShotVelocity(
     ball.pos,
     finalTargetX,
@@ -320,6 +302,7 @@ export interface CollisionStepContext {
   ignorePlayerPaddle?: boolean;
   ignoreAIPaddle?: boolean;
   realisticSpin?: boolean;
+  isDeadBall?: boolean;
   subDt: number;
 }
 
@@ -541,24 +524,42 @@ export function stepCollisions(ctx: CollisionStepContext): CollisionStepResult {
   const tableTopY = TABLE_HEIGHT + BALL_RADIUS;
   const withinTableNowX = Math.abs(ball.pos.x) <= TABLE_HALF_WIDTH + BALL_RADIUS;
   const withinTableNowZ = Math.abs(ball.pos.z) <= TABLE_HALF_LENGTH + BALL_RADIUS;
+  const settleVy = ctx.isDeadBall ? 0.45 : 0.26;
+  const settlePlanar = ctx.isDeadBall ? 0.14 : 0.08;
   if (
     withinTableNowX &&
     withinTableNowZ &&
     ball.pos.y <= tableTopY + 0.004 &&
     ball.pos.y >= tableTopY - 0.02 &&
-    Math.abs(ball.vel.y) < 0.24
+    Math.abs(ball.vel.y) < settleVy
   ) {
-    // Rolling / settling on table: NO bounce impulse, NO upward snap, NO spammy table event
+    // Emit a table touch event on initial soft touchdown so double-bounce & own-side rules always run
+    const justTouchedDown = prevBallPos.y > tableTopY + 0.002 || Math.abs(ball.vel.y) > 0.04;
+    if (justTouchedDown) {
+      if (ball.pos.z >= 0) {
+        ball.bouncesOnPlayer += 1;
+      } else {
+        ball.bouncesOnAI += 1;
+      }
+      events.push({
+        type: 'table',
+        point: { x: ball.pos.x, y: TABLE_HEIGHT, z: ball.pos.z },
+        impactSpeed: Math.abs(ball.vel.y),
+        tangentialSpeed: Math.hypot(ball.vel.x, ball.vel.z),
+      });
+    }
+
+    // Rolling / settling on table: NO bounce impulse, NO upward snap
     ball.pos.y = tableTopY;
     ball.vel.y = 0;
-    const damp = Math.exp(-3.5 * subDt);
+    const damp = Math.exp((ctx.isDeadBall ? -5.5 : -3.5) * subDt);
     ball.vel.x *= damp;
     ball.vel.z *= damp;
-    const spinDamp = Math.exp(-4.5 * subDt);
+    const spinDamp = Math.exp((ctx.isDeadBall ? -6.5 : -4.5) * subDt);
     ball.spin.x *= spinDamp;
     ball.spin.y *= spinDamp;
     ball.spin.z *= spinDamp;
-    if (Math.hypot(ball.vel.x, ball.vel.z) < 0.06) {
+    if (Math.hypot(ball.vel.x, ball.vel.z) < settlePlanar) {
       ball.vel.x = 0;
       ball.vel.y = 0;
       ball.vel.z = 0;
@@ -567,7 +568,7 @@ export function stepCollisions(ctx: CollisionStepContext): CollisionStepResult {
       ball.spin.z = 0;
       ball.resting = true;
     }
-  } else if (prevBallPos.y >= tableTopY - 0.004 && ball.pos.y <= tableTopY && ball.vel.y <= -0.24) {
+  } else if (prevBallPos.y >= tableTopY - 0.004 && ball.pos.y <= tableTopY && ball.vel.y <= -settleVy) {
     const dy = ball.pos.y - prevBallPos.y;
     const t = Math.abs(dy) > 1e-7 ? Math.max(0, Math.min(1, (tableTopY - prevBallPos.y) / dy)) : 0.5;
     const hitPoint = vec3Lerp(prevBallPos, ball.pos, t);
@@ -594,12 +595,12 @@ export function stepCollisions(ctx: CollisionStepContext): CollisionStepResult {
         ball.spin,
         { x: 0, y: 0, z: 0 },
         normal,
-        TABLE_RESTITUTION,
+        ctx.isDeadBall ? 0.34 : TABLE_RESTITUTION,
         ctx.realisticSpin ? REALISTIC_TABLE_FRICTION : TABLE_FRICTION,
         0,
       );
 
-      if (ball.vel.y < 0.20) {
+      if (ball.vel.y < settleVy) {
         ball.pos.y = tableTopY;
         ball.vel.y = 0;
       } else {

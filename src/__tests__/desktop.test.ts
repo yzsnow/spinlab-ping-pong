@@ -118,7 +118,7 @@ describe('Windows Desktop Camera Views, Perfect Serve & Fever Smash', () => {
     expect(landedInBoundsDeep).toBe(true);
   });
 
-  it('disables verticalMagnet in mouse mode while keeping it active in camera mode', () => {
+  it('applies verticalMagnet in both mouse and camera modes when enabled and disables cleanly when off', () => {
     const intercept = {
       pos: { x: 0, y: 1.30, z: 1.42 },
       vel: { x: 0, y: 0, z: 4 },
@@ -126,18 +126,25 @@ describe('Windows Desktop Camera Views, Perfect Serve & Fever Smash', () => {
       bouncedOnSide: true,
     };
 
-    const mouseCtrl = new PaddleController();
-    mouseCtrl.feedSyntheticMouse(0, 0.5, false); // Aim low
-    let mouseY = 0;
+    const mouseCtrlMag = new PaddleController();
+    const mouseCtrlNoMag = new PaddleController();
+    mouseCtrlMag.feedSyntheticMouse(0, 0.5, false); // Aim low
+    mouseCtrlNoMag.feedSyntheticMouse(0, 0.5, false);
+    let mouseYWithMag = 0;
+    let mouseYNoMag = 0;
     for (let i = 0; i < 20; i++) {
-      const res = mouseCtrl.update(i * 0.016, 0.016, 'mouse', 'right', 1.0, null, {
+      mouseYWithMag = mouseCtrlMag.update(i * 0.016, 0.016, 'mouse', 'right', 1.0, null, {
         assistLevel: 'casual',
         verticalMagnet: true,
         intercept,
-      });
-      mouseY = res.paddle.pos.y;
+      }).paddle.pos.y;
+      mouseYNoMag = mouseCtrlNoMag.update(i * 0.016, 0.016, 'mouse', 'right', 1.0, null, {
+        assistLevel: 'casual',
+        verticalMagnet: false,
+        intercept,
+      }).paddle.pos.y;
     }
-    expect(mouseY).toBeLessThan(0.95); // Strictly NO upward magnet pull in mouse mode
+    expect(mouseYWithMag).toBeGreaterThan(mouseYNoMag + 0.1);
 
     const camCtrl = new PaddleController();
     let camYWithMag = 0;

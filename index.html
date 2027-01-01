@@ -196,7 +196,8 @@
               <button type="button" id="btn-open-profile" class="nav-pill-btn">🎖️ 生涯与成就</button>
               <button type="button" id="btn-open-guide" class="nav-pill-btn">🎮 玩法指南</button>
               <button type="button" id="btn-lobby-settings" class="nav-pill-btn">⚙️ 设置</button>
-              <button type="button" id="btn-lobby-update" class="nav-pill-btn">🔄 更新 (v1.1.0)</button>
+              <button type="button" id="btn-lobby-update" class="nav-pill-btn">🔄 更新 (v1.1.1)</button>
+              <button type="button" id="btn-lobby-quit" class="nav-pill-btn quit-pill-btn">🚪 退出游戏</button>
             </div>
             <div class="lobby-meta-row">
               <button type="button" id="btn-lobby-control" class="control-indicator-btn">
@@ -210,7 +211,7 @@
                   data-external-github
                   class="privacy-link github-link"
                 >
-                  GitHub 仓库 · <span class="app-version-text">v1.1.0</span>
+                  GitHub 仓库 · <span class="app-version-text">v1.1.1</span>
                 </a>
                 <span class="link-sep" aria-hidden="true">·</span>
                 <a href="./privacy-policy.html" target="_blank" rel="noopener" class="privacy-link">
@@ -530,20 +531,42 @@
             </div>
 
             <div class="setting-item">
+              <label for="opt-graphics-quality">画质档位</label>
+              <select id="opt-graphics-quality" class="panel-select">
+                <option value="auto">自动（高起步，低帧率自动降档）</option>
+                <option value="high">高画质（2K 阴影 + 完整观众席）</option>
+                <option value="medium">中画质（均衡阴影与流畅度）</option>
+                <option value="low">低画质（关闭阴影与观众席，最流畅）</option>
+              </select>
+            </div>
+
+            <div class="setting-item">
+              <label for="opt-fps-limit">帧率上限</label>
+              <select id="opt-fps-limit" class="panel-select">
+                <option value="0">不限帧率</option>
+                <option value="120">120 FPS</option>
+                <option value="60">60 FPS</option>
+                <option value="30">30 FPS</option>
+              </select>
+            </div>
+
+            <div class="setting-item">
               <label for="opt-sensitivity">移动灵敏度 <strong id="lbl-sensitivity">1.00×</strong></label>
               <input type="range" id="opt-sensitivity" min="0.6" max="1.6" step="0.05" value="1.0" />
             </div>
 
             <div class="setting-item">
               <label for="opt-opacity">球拍透明度 <strong id="lbl-opacity">72%</strong></label>
-              <input type="range" id="opt-opacity" min="0.35" max="1.0" step="0.05" value="0.72" />
+              <input type="range" id="opt-opacity" min="0.35" max="1.0" step="0.01" value="0.72" />
             </div>
 
-            <div class="setting-item">
+            <div class="setting-item setting-item-wide">
               <label for="opt-volume">主音量 <strong id="lbl-volume">75%</strong></label>
               <input type="range" id="opt-volume" min="0" max="1" step="0.05" value="0.75" />
             </div>
+          </div>
 
+          <div class="settings-toggles-grid">
             <label class="toggle-item">
               <input type="checkbox" id="opt-fever" checked />
               <span>启用「烈焰爆冲」必杀能量与火焰拖尾</span>
@@ -551,7 +574,7 @@
 
             <label class="toggle-item">
               <input type="checkbox" id="opt-realistic-spin" />
-              <span>物理：启用真实旋转仿真（侧旋拐弯 / 台面变向 / 吃旋转）</span>
+              <span>物理：启用真实旋转仿真（拐弯 / 变向 / 吃旋转）</span>
             </label>
 
             <label class="toggle-item">
@@ -571,7 +594,7 @@
 
             <label class="toggle-item" id="wrap-vertical-magnet">
               <input type="checkbox" id="opt-vertical-magnet" checked />
-              <span>体感辅助：击球高度自动微调吸附（仅体感模式）</span>
+              <span>辅助：击球高度自动吸附（鼠标与体感均生效）</span>
             </label>
 
             <label class="toggle-item">
@@ -581,7 +604,7 @@
 
             <label class="toggle-item">
               <input type="checkbox" id="opt-pip" checked />
-              <span>显示右上/右下体感画中画窗口</span>
+              <span>显示体感画中画窗口（体感模式）</span>
             </label>
 
             <label class="toggle-item">
@@ -598,26 +621,6 @@
               <input type="checkbox" id="opt-fullscreen" checked />
               <span>全屏显示（快捷键 F11 切换）</span>
             </label>
-
-            <div class="setting-item">
-              <label for="opt-graphics-quality">画质档位</label>
-              <select id="opt-graphics-quality" class="panel-select">
-                <option value="auto">自动（高起步，低帧率自动降档）</option>
-                <option value="high">高画质（2K 阴影 + 完整观众席）</option>
-                <option value="medium">中画质（均衡阴影与流畅度）</option>
-                <option value="low">低画质（关闭阴影与观众席，最流畅）</option>
-              </select>
-            </div>
-
-            <div class="setting-item">
-              <label for="opt-fps-limit">帧率上限</label>
-              <select id="opt-fps-limit" class="panel-select">
-                <option value="0">不限帧率</option>
-                <option value="120">120 FPS</option>
-                <option value="60">60 FPS</option>
-                <option value="30">30 FPS</option>
-              </select>
-            </div>
           </div>
 
           <div class="update-card">
@@ -625,7 +628,7 @@
               <div>
                 <div class="update-card-title">
                   🔄 在线更新（GitHub Releases）
-                  <span class="app-version-text version-pill">v1.1.0</span>
+                  <span class="app-version-text version-pill">v1.1.1</span>
                 </div>
                 <div id="update-status-text" class="update-status-text">已绑定仓库：yzsnow/spinlab-ping-pong</div>
               </div>
@@ -775,6 +778,7 @@
             <button type="button" id="btn-pause-restart" class="cta-btn">↻ 重新开始本局</button>
             <button type="button" id="btn-pause-settings" class="ghost-btn">⚙️ 操控与声音设置</button>
             <button type="button" id="btn-pause-lobby" class="ghost-btn">🏠 返回主大厅</button>
+            <button type="button" id="btn-pause-quit" class="ghost-btn quit-ghost-btn">🚪 退出游戏</button>
           </div>
         </form>
       </dialog>

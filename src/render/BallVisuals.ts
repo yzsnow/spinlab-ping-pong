@@ -429,6 +429,15 @@ export class BallVisuals {
 
     // Update volumetric 3D ribbon trail (huge blazing flame/lightning comet on skill balls!)
     if (ball.active) {
+      if (this.history.length > 0) {
+        const last = this.history[this.history.length - 1];
+        const dx = ball.pos.x - last.x;
+        const dy = ball.pos.y - last.y;
+        const dz = ball.pos.z - last.z;
+        if (dx * dx + dy * dy + dz * dz > 0.35 * 0.35) {
+          this.history = [];
+        }
+      }
       const { spinType } = classifySpin(ball.vel, ball.spin);
       const col = isFever
         ? FEVER_OUTER_COLOR
