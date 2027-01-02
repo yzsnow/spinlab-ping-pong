@@ -28,6 +28,9 @@ const MIME_TYPES = {
   '.ico': 'image/x-icon',
   '.wasm': 'application/wasm',
   '.task': 'application/octet-stream',
+  '.mp3': 'audio/mpeg',
+  '.ogg': 'audio/ogg',
+  '.wav': 'audio/wav',
 };
 
 // Register secure custom protocol BEFORE app.whenReady() so:

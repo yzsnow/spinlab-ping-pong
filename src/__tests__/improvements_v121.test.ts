@@ -1,8 +1,15 @@
+import { existsSync, statSync } from 'node:fs';
+import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PaddleController } from '../input/PaddleController';
 import { MatchMode } from '../game/MatchMode';
 import { TOURNAMENT_STAGES } from '../progression/catalog';
-import { RefereeVoice } from '../audio/RefereeVoice';
+import {
+  numberToClipIds,
+  REFEREE_AUDIO_CLIP_IDS,
+  RefereeVoice,
+  scoreNumberToWords,
+} from '../audio/RefereeVoice';
 import { SoundEngine } from '../audio/SoundEngine';
 import type { BladeTimbre, RubberAcousticStyle } from '../types';
 
@@ -190,7 +197,7 @@ describe('v1.2.1 Improvements: High-Toss Hold, 10-Stage Tour, TTS Reliability, A
       expect(mock.synth.cancel).not.toHaveBeenCalled();
       expect(mock.spoken).toHaveLength(1);
       expect(mock.spoken[0].voice?.name).toBe('Microsoft David Local');
-      expect(mock.spoken[0].text).toBe('3, 2');
+      expect(mock.spoken[0].text).toBe('Three, Two');
     });
 
     it('falls back to en-US when voices are initially empty, then picks up async voiceschanged', () => {
@@ -224,7 +231,7 @@ describe('v1.2.1 Improvements: High-Toss Hold, 10-Stage Tour, TTS Reliability, A
       vi.advanceTimersByTime(45);
       expect(mock.synth.resume).toHaveBeenCalled();
       expect(mock.spoken).toHaveLength(1);
-      expect(mock.spoken[0].text).toBe('10, 9. Match point.');
+      expect(mock.spoken[0].text).toBe('Ten, Nine. Match point.');
     });
 
     it('sanitizes non-ASCII rival names to opponent while preserving English names', () => {
@@ -249,6 +256,160 @@ describe('v1.2.1 Improvements: High-Toss Hold, 10-Stage Tour, TTS Reliability, A
       voice.setMuted(true);
       vi.advanceTimersByTime(100);
       expect(mock.spoken).toHaveLength(0);
+    });
+
+    it('refuses to speak through non-English OS voices (e.g. zh-CN Huihui)', () => {
+      const mock = setupMockSpeech({
+        voices: [
+          { lang: 'zh-CN', localService: true, name: 'Microsoft Huihui' },
+          { lang: 'zh-CN', localService: true, name: 'Microsoft Kangkang' },
+        ],
+      });
+      const voice = new RefereeVoice();
+      voice.announceScore(3, 2, false, false);
+      voice.announceGame('Player', true);
+      voice.announceLet();
+      expect(mock.synth.speak).not.toHaveBeenCalled();
+      expect(mock.spoken).toHaveLength(0);
+    });
+
+    it('converts score numbers cleanly to English words and compound clip IDs', () => {
+      expect(scoreNumberToWords(0)).toBe('Love');
+      expect(scoreNumberToWords(1)).toBe('One');
+      expect(scoreNumberToWords(19)).toBe('Nineteen');
+      expect(scoreNumberToWords(20)).toBe('Twenty');
+      expect(scoreNumberToWords(21)).toBe('Twenty-one');
+      expect(scoreNumberToWords(59)).toBe('Fifty-nine');
+
+      expect(numberToClipIds(0)).toEqual(['0']);
+      expect(numberToClipIds(1)).toEqual(['1']);
+      expect(numberToClipIds(19)).toEqual(['19']);
+      expect(numberToClipIds(20)).toEqual(['20']);
+      expect(numberToClipIds(21)).toEqual(['20', '1']);
+      expect(numberToClipIds(59)).toEqual(['50', '9']);
+      expect(numberToClipIds(60)).toBeNull();
+      expect(numberToClipIds(-1)).toBeNull();
+    });
+
+    it('ships all 45 bundled English umpire MP3 clips (> 800 bytes each)', () => {
+      expect(REFEREE_AUDIO_CLIP_IDS).toHaveLength(45);
+      const dir = join(process.cwd(), 'public', 'audio', 'referee');
+      for (const id of REFEREE_AUDIO_CLIP_IDS) {
+        const filePath = join(dir, `${id}.mp3`);
+        expect(existsSync(filePath), `Missing clip: ${filePath}`).toBe(true);
+        expect(statSync(filePath).size, `Clip too small: ${filePath}`).toBeGreaterThan(800);
+      }
+    });
+
+    it('plays bundled English MP3 clips sequentially via Web Audio without invoking speechSynthesis', async () => {
+      const fetchedUrls: string[] = [];
+      const startedAt: number[] = [];
+      const playedClipIds: string[] = [];
+      const stoppedSources: number[] = [];
+      let sourceSeq = 0;
+
+      const gainParam = { value: 1 };
+      const synthSpeak = vi.fn();
+
+      class MockClipAudioContext {
+        state = 'running';
+        currentTime = 1.0;
+        destination = { connect: vi.fn(), disconnect: vi.fn() };
+        resume = vi.fn(() => Promise.resolve());
+        createGain = vi.fn(() => ({
+          gain: gainParam,
+          connect: vi.fn(),
+          disconnect: vi.fn(),
+        }));
+        decodeAudioData = vi.fn(async (buf: ArrayBuffer) => {
+          const clipId = new TextDecoder().decode(new Uint8Array(buf));
+          return { duration: 0.4, clipId };
+        });
+        createBufferSource = vi.fn(() => {
+          const id = ++sourceSeq;
+          const node = {
+            buffer: null as { duration: number; clipId: string } | null,
+            onended: null as (() => void) | null,
+            connect: vi.fn(),
+            disconnect: vi.fn(),
+            start: vi.fn((when: number) => {
+              startedAt.push(when);
+              if (node.buffer) playedClipIds.push(node.buffer.clipId);
+            }),
+            stop: vi.fn(() => {
+              stoppedSources.push(id);
+            }),
+          };
+          return node;
+        });
+      }
+
+      vi.stubGlobal('window', {
+        AudioContext: MockClipAudioContext,
+        location: { href: 'app://spinlab/index.html' },
+        speechSynthesis: {
+          speaking: false,
+          pending: false,
+          paused: false,
+          getVoices: vi.fn(() => []),
+          speak: synthSpeak,
+          cancel: vi.fn(),
+          resume: vi.fn(),
+          addEventListener: vi.fn(),
+        },
+      });
+      vi.stubGlobal('SpeechSynthesisUtterance', MockUtterance);
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (url: string) => {
+          const strUrl = String(url);
+          fetchedUrls.push(strUrl);
+          const match = /audio\/referee\/([^/]+)\.mp3$/.exec(strUrl);
+          const encoded = new TextEncoder().encode(match ? match[1] : 'unknown');
+          return {
+            ok: true,
+            arrayBuffer: async () => encoded.buffer,
+          };
+        }),
+      );
+
+      const flush = () => new Promise((resolve) => setTimeout(resolve, 10));
+
+      const voice = new RefereeVoice();
+
+      voice.announceScore(3, 2, false, false);
+      await flush();
+      expect(fetchedUrls.slice(-2)).toEqual([
+        'app://spinlab/audio/referee/3.mp3',
+        'app://spinlab/audio/referee/2.mp3',
+      ]);
+      expect(playedClipIds.slice(-2)).toEqual(['3', '2']);
+      expect(startedAt).toHaveLength(2);
+      expect(startedAt[1]).toBeGreaterThan(startedAt[0]);
+      expect(synthSpeak).not.toHaveBeenCalled();
+
+      voice.announceScore(10, 9, false, true, 'match');
+      await flush();
+      expect(playedClipIds.slice(-3)).toEqual(['10', '9', 'match_point']);
+
+      voice.announceScore(21, 20, false, false);
+      await flush();
+      // 20.mp3 is fetched once and reused from bufferCache for both "20" parts
+      expect(fetchedUrls.filter((u) => u.endsWith('/20.mp3'))).toHaveLength(1);
+      expect(playedClipIds.slice(-3)).toEqual(['20', '1', '20']);
+
+      voice.announceGame('Captain Dragon', true);
+      await flush();
+      expect(playedClipIds.slice(-2)).toEqual(['game_and_match', 'captain_dragon']);
+
+      voice.announceGame('龙队', false);
+      await flush();
+      expect(playedClipIds.slice(-2)).toEqual(['game', 'opponent']);
+
+      const beforeMuteStopped = stoppedSources.length;
+      voice.setMuted(true);
+      expect(stoppedSources.length).toBeGreaterThan(beforeMuteStopped);
+      expect(synthSpeak).not.toHaveBeenCalled();
     });
   });
 
