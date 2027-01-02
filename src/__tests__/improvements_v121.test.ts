@@ -102,9 +102,9 @@ describe('v1.2.1 Improvements: High-Toss Hold, 10-Stage Tour, TTS Reliability, A
     });
   });
 
-  describe('10-stage real-athlete World Tour catalog', () => {
-    it('defines 10 sequential stages with unique IDs, athlete names, ASCII voice names, and ascending rewards', () => {
-      expect(TOURNAMENT_STAGES).toHaveLength(10);
+  describe('11-stage nickname World Tour catalog', () => {
+    it('defines 11 sequential stages with unique IDs, nickname aliases, ASCII voice names, and ascending rewards', () => {
+      expect(TOURNAMENT_STAGES).toHaveLength(11);
       const ids = new Set<string>();
       const names = new Set<string>();
       const validDiffs = new Set(['rookie', 'club', 'pro', 'legend']);
@@ -232,9 +232,9 @@ describe('v1.2.1 Improvements: High-Toss Hold, 10-Stage Tour, TTS Reliability, A
         voices: [{ lang: 'en-US', localService: true, name: 'Local US' }],
       });
       const voice = new RefereeVoice();
-      voice.announceGame('Ma Long', true);
-      voice.announceGame('马龙', false);
-      expect(mock.spoken[0].text).toBe('Game and match, Ma Long!');
+      voice.announceGame('Captain Dragon', true);
+      voice.announceGame('龙队', false);
+      expect(mock.spoken[0].text).toBe('Game and match, Captain Dragon!');
       expect(mock.spoken[1].text).toBe('Game, opponent!');
     });
 

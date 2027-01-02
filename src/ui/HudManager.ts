@@ -67,7 +67,7 @@ const LOBBY_MODES: ReadonlyArray<LobbyModeMeta> = [
     title: '世界巡回赛',
     badge: `1/${TOURNAMENT_STAGES.length} 站`,
     badgeTone: 'tag-gold',
-    desc: '十位名将风格递进挑战，赢取积分与黑金赛场。',
+    desc: '十一位名将风格递进挑战，赢取积分与黑金赛场。',
     primaryLabel: '进入赛场',
     secondaryLabel: '选关',
     art: './art/mode-tour.jpg',
@@ -610,7 +610,7 @@ export class HudManager {
     const clearedAll = snap.profile.completedTourStages.length >= TOURNAMENT_STAGES.length;
     const tourBadge = clearedAll ? '全满贯通关' : `${curStage.stage}/${TOURNAMENT_STAGES.length} 站`;
     const tourDesc = clearedAll
-      ? '已征服全部十站名将，可随时重战刷取高分。'
+      ? '已征服全部十一站名将，可随时重战刷取高分。'
       : `当前：${curStage.rivalName}（${curStage.rivalTitle}），击败解锁下一站。`;
     this.lobbyTourProgress.textContent = tourBadge;
 

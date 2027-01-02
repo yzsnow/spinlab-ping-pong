@@ -230,7 +230,7 @@ export interface TableTheme {
 }
 
 export interface TournamentStage {
-  stage: number; // 1..10
+  stage: number; // 1..11
   id: string;
   title: string;
   rivalName: string;
@@ -538,7 +538,7 @@ export interface PlayerProfileData {
   backhandRubber?: RubberId;
   unlockedThemes: TableThemeId[];
   equippedTheme: TableThemeId;
-  unlockedTourStage: number; // 1..10
+  unlockedTourStage: number; // 1..11
   completedTourStages: number[];
   unlockedAchievements: string[];
   completedTutorials: number[];

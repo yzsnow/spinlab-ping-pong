@@ -44,10 +44,10 @@ describe('Progression, World Tour, Armory & Achievements', () => {
     expect(profile.getData().unlockedAchievements).toContain('collector');
   });
 
-  it('progresses through all 10 World Tour stages and gifts Grand Slam Gold Paddle on Finals victory', () => {
+  it('progresses through all 11 World Tour stages and gifts Grand Slam Gold Paddle on Finals victory', () => {
     const profile = new PlayerProfileManager();
     profile.resetForTests();
-    expect(TOURNAMENT_STAGES.length).toBe(10);
+    expect(TOURNAMENT_STAGES.length).toBe(11);
 
     for (let stage = 1; stage <= TOURNAMENT_STAGES.length; stage++) {
       expect(profile.getData().unlockedTourStage).toBe(stage);
@@ -63,13 +63,13 @@ describe('Progression, World Tour, Armory & Achievements', () => {
       } else {
         expect(res.nextTourStage).toBeNull();
       }
-      if (stage === 5) {
+      if (stage === Math.ceil(TOURNAMENT_STAGES.length / 2)) {
         expect(profile.getData().unlockedAchievements).toContain('tour_semi');
       }
     }
 
     const finalData = profile.getData();
-    expect(finalData.completedTourStages).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+    expect(finalData.completedTourStages).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
     expect(finalData.unlockedAchievements).toContain('first_win');
     expect(finalData.unlockedAchievements).toContain('shutout');
     expect(finalData.unlockedAchievements).toContain('rally_10');
