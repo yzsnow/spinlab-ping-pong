@@ -2,12 +2,19 @@ const { app, BrowserWindow, Menu, ipcMain, protocol, session, shell } = require(
 const { autoUpdater } = require('electron-updater');
 const fs = require('node:fs');
 const path = require('node:path');
+const {
+  GITHUB_REPO_URL,
+  UPDATE_MIRROR_PREFIXES,
+  compareSemver,
+  buildMirrorFeedUrl,
+  buildMirrorDownloadUrl,
+  getMirrorLabel,
+  isAllowedExternalUrl,
+  resolveWorkingMirror,
+} = require('./updateMirrors.cjs');
 
 const APP_SCHEME = 'app';
 const APP_HOST = 'spinlab';
-const GITHUB_OWNER = 'yzsnow';
-const GITHUB_REPO = 'spinlab-ping-pong';
-const GITHUB_REPO_URL = `https://github.com/${GITHUB_OWNER}/${GITHUB_REPO}`;
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -46,6 +53,8 @@ if (!singleLock) {
 
 let mainWindow = null;
 let silentCheckInProgress = false;
+let activeMirrorPrefix = UPDATE_MIRROR_PREFIXES[0];
+let activeMirrorInfo = null;
 
 function sendUpdateStatus(payload) {
   if (mainWindow && !mainWindow.isDestroyed()) {
@@ -57,28 +66,16 @@ function sendUpdateStatus(payload) {
   }
 }
 
-function compareSemver(a, b) {
-  const pa = String(a).replace(/^v/i, '').split('.').map((n) => Number.parseInt(n, 10) || 0);
-  const pb = String(b).replace(/^v/i, '').split('.').map((n) => Number.parseInt(n, 10) || 0);
-  for (let i = 0; i < 3; i++) {
-    if ((pa[i] || 0) > (pb[i] || 0)) return 1;
-    if ((pa[i] || 0) < (pb[i] || 0)) return -1;
-  }
-  return 0;
-}
-
 function setupAutoUpdater() {
   autoUpdater.autoDownload = false;
   autoUpdater.autoInstallOnAppQuit = true;
   autoUpdater.allowPrerelease = false;
 
-  // Bind directly to GitHub Releases for yzsnow/spinlab-ping-pong
+  // Use direct-access generic mirror feed (still validates SHA-512 from latest.yml)
   try {
     autoUpdater.setFeedURL({
-      provider: 'github',
-      owner: GITHUB_OWNER,
-      repo: GITHUB_REPO,
-      releaseType: 'release',
+      provider: 'generic',
+      url: buildMirrorFeedUrl(activeMirrorPrefix),
     });
   } catch {
     // Fallback to packaged resources/app-update.yml if setFeedURL throws in dev
@@ -87,18 +84,25 @@ function setupAutoUpdater() {
   autoUpdater.on('checking-for-update', () => {
     sendUpdateStatus({
       state: 'checking',
-      message: '正在检查 GitHub 最新版本...',
+      message: '正在通过直连镜像检查最新版本...',
       silent: silentCheckInProgress,
     });
   });
 
   autoUpdater.on('update-available', (info) => {
     silentCheckInProgress = false;
+    const mirrorHost = getMirrorLabel(activeMirrorPrefix);
+    const releaseUrl =
+      activeMirrorInfo?.downloadUrl ||
+      (info?.path
+        ? buildMirrorDownloadUrl(activeMirrorPrefix, info.path)
+        : `${GITHUB_REPO_URL}/releases/tag/v${info.version}`);
     sendUpdateStatus({
       state: 'available',
       version: info.version,
-      releaseUrl: `${GITHUB_REPO_URL}/releases/tag/v${info.version}`,
-      message: `发现新版本 v${info.version}`,
+      mirrorHost,
+      releaseUrl,
+      message: `发现新版本 v${info.version}（${mirrorHost} 镜像直连）`,
     });
   });
 
@@ -118,7 +122,7 @@ function setupAutoUpdater() {
       state: 'downloading',
       percent: Math.round(progress.percent || 0),
       bytesPerSecond: progress.bytesPerSecond || 0,
-      message: `正在下载更新... ${Math.round(progress.percent || 0)}%`,
+      message: `正在通过镜像下载更新... ${Math.round(progress.percent || 0)}%`,
     });
   });
 
@@ -139,16 +143,42 @@ function setupAutoUpdater() {
       state: 'error',
       message: rawMsg.includes('404')
         ? '尚未检测到已发布的在线更新包，请稍后重试'
-        : `检查更新失败（请确认网络连接）`,
+        : '检查更新失败（请确认网络连接）',
     });
   });
 }
 
 async function checkUpdatesWithFallback(silent = false) {
   silentCheckInProgress = silent;
+  sendUpdateStatus({
+    state: 'checking',
+    message: '正在探测最快直连镜像并检查更新...',
+    silent,
+  });
+
+  const resolved = await resolveWorkingMirror({ preferredPrefix: activeMirrorPrefix });
+  if (!resolved.ok) {
+    if (!silent) {
+      sendUpdateStatus({
+        state: 'error',
+        message: resolved.sawUpstream404
+          ? '尚未检测到已发布的在线更新包，请稍后重试'
+          : '检查更新失败（所有镜像节点均暂不可用，请检查网络）',
+      });
+    }
+    silentCheckInProgress = false;
+    return { ok: false };
+  }
+
+  activeMirrorPrefix = resolved.prefix;
+  activeMirrorInfo = resolved;
 
   if (app.isPackaged) {
     try {
+      autoUpdater.setFeedURL({
+        provider: 'generic',
+        url: resolved.feedUrl,
+      });
       await autoUpdater.checkForUpdates();
       return { ok: true };
     } catch (err) {
@@ -163,56 +193,25 @@ async function checkUpdatesWithFallback(silent = false) {
     }
   }
 
-  // Dev / unpackaged mode: check GitHub Releases API directly so update check works during dev!
-  sendUpdateStatus({
-    state: 'checking',
-    message: '正在查询 GitHub 最新版本...',
-    silent,
-  });
-  try {
-    const res = await fetch(`https://api.github.com/repos/${GITHUB_OWNER}/${GITHUB_REPO}/releases/latest`, {
-      headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'SpinLab-PingPong-Updater' },
+  // Dev / unpackaged mode: already parsed latest.yml via direct-access mirror above
+  if (compareSemver(resolved.version, app.getVersion()) > 0) {
+    sendUpdateStatus({
+      state: 'available',
+      version: resolved.version,
+      mirrorHost: resolved.label,
+      releaseUrl: resolved.downloadUrl,
+      message: `发现新版本 v${resolved.version}（开发模式 · ${resolved.label} 镜像直连）`,
+      devOnly: true,
     });
-    if (!res.ok) {
-      if (!silent) {
-        sendUpdateStatus({
-          state: 'not-available',
-          version: app.getVersion(),
-          message: `当前版本 v${app.getVersion()}（开发模式）`,
-        });
-      }
-      silentCheckInProgress = false;
-      return { ok: true };
-    }
-    const data = await res.json();
-    const latestTag = String(data.tag_name || '').replace(/^v/i, '');
-    if (latestTag && compareSemver(latestTag, app.getVersion()) > 0) {
-      sendUpdateStatus({
-        state: 'available',
-        version: latestTag,
-        releaseUrl: data.html_url || `${GITHUB_REPO_URL}/releases`,
-        message: `发现新版本 v${latestTag}（开发模式请前往 GitHub 下载）`,
-        devOnly: true,
-      });
-    } else if (!silent) {
-      sendUpdateStatus({
-        state: 'not-available',
-        version: app.getVersion(),
-        message: `当前已是最新版本 (v${app.getVersion()})`,
-      });
-    }
-    silentCheckInProgress = false;
-    return { ok: true };
-  } catch {
-    if (!silent) {
-      sendUpdateStatus({
-        state: 'error',
-        message: '检查更新失败（无法连接到 GitHub）',
-      });
-    }
-    silentCheckInProgress = false;
-    return { ok: false };
+  } else if (!silent) {
+    sendUpdateStatus({
+      state: 'not-available',
+      version: app.getVersion(),
+      message: `当前已是最新版本 (v${app.getVersion()})`,
+    });
   }
+  silentCheckInProgress = false;
+  return { ok: true };
 }
 
 function registerIpcHandlers() {
@@ -242,16 +241,35 @@ function registerIpcHandlers() {
 
   ipcMain.handle('updater:download', async () => {
     if (!app.isPackaged) {
-      void shell.openExternal(`${GITHUB_REPO_URL}/releases/latest`);
+      const targetUrl =
+        activeMirrorInfo?.downloadUrl || `${activeMirrorPrefix}${GITHUB_REPO_URL}/releases/latest`;
+      void shell.openExternal(targetUrl);
       return { ok: true };
     }
     try {
       await autoUpdater.downloadUpdate();
       return { ok: true };
     } catch (err) {
+      // Fail over once to a backup direct mirror if primary download stalls or fails
+      try {
+        const backup = await resolveWorkingMirror({ excludePrefixes: [activeMirrorPrefix] });
+        if (backup.ok) {
+          activeMirrorPrefix = backup.prefix;
+          activeMirrorInfo = backup;
+          autoUpdater.setFeedURL({
+            provider: 'generic',
+            url: backup.feedUrl,
+          });
+          await autoUpdater.checkForUpdates();
+          await autoUpdater.downloadUpdate();
+          return { ok: true };
+        }
+      } catch {
+        // Fall through to report error
+      }
       sendUpdateStatus({
         state: 'error',
-        message: `下载更新失败：${err?.message || '请稍后重试或前往 GitHub 手动下载'}`,
+        message: `下载更新失败：${err?.message || '请稍后重试或通过镜像链接手动下载'}`,
       });
       return { ok: false };
     }
@@ -265,7 +283,7 @@ function registerIpcHandlers() {
   });
 
   ipcMain.handle('app:open-external', (_event, url) => {
-    if (typeof url === 'string' && url.startsWith(GITHUB_REPO_URL)) {
+    if (isAllowedExternalUrl(url)) {
       void shell.openExternal(url);
       return true;
     }
@@ -362,9 +380,9 @@ function createWindow() {
     }
   });
 
-  // Open GitHub links in system browser; allow local privacy-policy popup cleanly
+  // Open trusted GitHub/mirror links in system browser; allow local privacy-policy popup cleanly
   win.webContents.setWindowOpenHandler(({ url }) => {
-    if (url.startsWith(GITHUB_REPO_URL)) {
+    if (isAllowedExternalUrl(url)) {
       void shell.openExternal(url);
       return { action: 'deny' };
     }

@@ -6,6 +6,10 @@ on:
       - 'v*'
   workflow_dispatch:
 
+concurrency:
+  group: release-windows-${{ github.ref }}
+  cancel-in-progress: false
+
 permissions:
   contents: write
 
@@ -37,6 +41,17 @@ jobs:
         run: |
           node scripts/generate-icons.mjs
           pnpm build
+
+      - name: Ensure single GitHub Release exists for tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = "${{ github.ref_name }}"
+          gh release view $tag *> $null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create $tag --title "SpinLab Ping-Pong $tag" --generate-notes
+          }
 
       - name: Build & publish Windows NSIS installer to GitHub Releases
         env:

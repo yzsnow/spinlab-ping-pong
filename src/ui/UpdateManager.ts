@@ -1,3 +1,5 @@
+import { compareSemver, resolveWorkingMirror } from './updateMirrors';
+
 export const GITHUB_REPO_URL = 'https://github.com/yzsnow/spinlab-ping-pong';
 export const GITHUB_RELEASES_URL = `${GITHUB_REPO_URL}/releases`;
 
@@ -8,6 +10,7 @@ export interface UpdateStatusPayload {
   percent?: number;
   message?: string;
   releaseUrl?: string;
+  mirrorHost?: string;
   silent?: boolean;
   devOnly?: boolean;
 }
@@ -43,7 +46,7 @@ export class UpdateManager {
   private state: UpdateStatusPayload['state'] = 'idle';
   private latestVersion: string | null = null;
   private releaseUrl = GITHUB_RELEASES_URL;
-  private currentVersion = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '1.2.1';
+  private currentVersion = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '1.2.2';
   private callbacks: UpdateManagerCallbacks;
 
   private lobbyBtn = document.getElementById('btn-lobby-update') as HTMLButtonElement | null;
@@ -131,36 +134,32 @@ export class UpdateManager {
       return;
     }
 
-    // Browser preview fallback: query GitHub Releases API directly
-    this.applyStatus({ state: 'checking', message: '正在查询 GitHub 最新版本...' });
-    try {
-      const res = await fetch('https://api.github.com/repos/yzsnow/spinlab-ping-pong/releases/latest', {
-        headers: { Accept: 'application/vnd.github+json' },
+    // Browser preview fallback: query latest.yml through direct-access mirror failover chain
+    this.applyStatus({ state: 'checking', message: '正在通过直连镜像检查最新版本...' });
+    const resolved = await resolveWorkingMirror();
+    if (!resolved.ok) {
+      this.applyStatus({
+        state: 'error',
+        message: resolved.sawUpstream404
+          ? '尚未检测到已发布的在线更新包'
+          : '检查更新失败（镜像节点暂不可用）',
       });
-      if (!res.ok) {
-        this.applyStatus({
-          state: 'not-available',
-          message: `当前已是最新版本 (v${this.currentVersion})`,
-        });
-        return;
-      }
-      const data = (await res.json()) as { tag_name?: string; html_url?: string };
-      const latest = String(data.tag_name || '').replace(/^v/i, '');
-      if (latest && latest !== this.currentVersion) {
-        this.applyStatus({
-          state: 'available',
-          version: latest,
-          releaseUrl: data.html_url || GITHUB_RELEASES_URL,
-          message: `发现新版本 v${latest}`,
-        });
-      } else {
-        this.applyStatus({
-          state: 'not-available',
-          message: `当前已是最新版本 (v${this.currentVersion})`,
-        });
-      }
-    } catch {
-      this.applyStatus({ state: 'error', message: '检查更新失败（无法连接 GitHub）' });
+      return;
+    }
+
+    if (compareSemver(resolved.version, this.currentVersion) > 0) {
+      this.applyStatus({
+        state: 'available',
+        version: resolved.version,
+        mirrorHost: resolved.label,
+        releaseUrl: resolved.downloadUrl,
+        message: `发现新版本 v${resolved.version}（${resolved.label} 镜像直连）`,
+      });
+    } else {
+      this.applyStatus({
+        state: 'not-available',
+        message: `当前已是最新版本 (v${this.currentVersion})`,
+      });
     }
   }
 
