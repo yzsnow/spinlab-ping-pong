@@ -11,6 +11,7 @@ function bootstrap(): void {
 
   let engine!: GameEngine;
   let lastMatchOver = false;
+  let latestRogueSnap: import('./types').RogueSnapshot | null = null;
   let hud!: HudManager;
 
   const quitGame = () => {
@@ -44,13 +45,22 @@ function bootstrap(): void {
       dialogs.renderArmory(engine.profile.getData());
       return res;
     },
+    onBuyOrEquipRubber: (id, side) => {
+      const res = engine.buyOrEquipRubber(id, side);
+      dialogs.renderArmory(engine.profile.getData());
+      return res;
+    },
     onBuyOrEquipTheme: (id) => {
       const res = engine.buyOrEquipTheme(id);
       dialogs.renderArmory(engine.profile.getData());
       return res;
     },
+    onChangeSkillLoadout: (patch) => engine.setSkillLoadout(patch),
+    onPickRoguePerk: (id) => engine.pickRoguePerk(id),
+    onEnterRogueEndless: () => engine.enterRogueEndless(),
+    onCashOutRogue: () => engine.cashOutRogueRun(),
     onPauseResume: () => engine.setPaused(false),
-    onPauseRestart: () => engine.restartCurrentMode(),
+    onPauseRestart: () => engine.replayCurrentStageExplicit(),
     onPauseOpenSettings: () => {
       settingsModal.sync(engine.settings);
       settingsModal.open();
@@ -58,12 +68,14 @@ function bootstrap(): void {
     onReturnLobby: () => engine.openLobby(),
     onQuitApp: quitGame,
     onResultNextTour: (nextStage) => engine.startTourStage(nextStage),
-    onResultReplay: () => engine.restartCurrentMode(),
+    onResultReplay: () => engine.replayCurrentStageExplicit(),
   });
 
   hud = new HudManager({
     onModeChange: (mode) => engine.setMode(mode),
     onStartTour: () => engine.startTourStage(),
+    onStartRogue: () => engine.startRoguelikeRun(),
+    onOpenLoadout: () => dialogs.openLoadout(engine.profile.getSkillLoadout()),
     onOpenTourSelect: () => dialogs.openTourSelector(engine.profile.getData()),
     onOpenVersusSetup: () => dialogs.openVersusSetup(),
     onStartTutorial: (lessonIdx) => engine.startTutorial(lessonIdx),
@@ -88,9 +100,16 @@ function bootstrap(): void {
     },
     onRestart: () => engine.restartCurrentMode(),
     onServeClick: () => {
-      const isMatchLike = engine.mode === 'match' || engine.mode === 'tour' || engine.mode === 'versus';
-      if (engine.mode === 'arcade' || (isMatchLike && lastMatchOver)) {
+      const isMatchLike =
+        engine.mode === 'match' ||
+        engine.mode === 'tour' ||
+        engine.mode === 'versus' ||
+        engine.mode === 'roguelike';
+      if (engine.mode === 'arcade') {
         engine.restartCurrentMode();
+      } else if (isMatchLike && lastMatchOver) {
+        dialogs.closeResult();
+        engine.continueAfterMatchOver();
       } else {
         engine.triggerManualServe();
       }
@@ -102,11 +121,18 @@ function bootstrap(): void {
     onPracticePreset: (preset) => engine.setPracticePreset(preset),
     onPracticeConfigChange: (patch) => engine.updatePracticeConfig(patch),
     onPracticeFireNow: () => engine.triggerManualServe(),
+    onTriggerSkill: (skill) => {
+      engine.triggerSkill(skill);
+    },
+    onTwiddle: () => {
+      engine.toggleTwiddle();
+    },
   });
 
   engine = new GameEngine(container, {
     onHudUpdate: (snap) => {
       lastMatchOver = snap.match.phase === 'MATCH_OVER';
+      if (snap.rogue) latestRogueSnap = snap.rogue;
       hud.update(snap);
       if (dialogs.isArmoryOpen()) {
         dialogs.renderArmory(snap.profile);
@@ -119,6 +145,12 @@ function bootstrap(): void {
     },
     onResultSummary: (summary) => {
       dialogs.openResult(summary);
+    },
+    onRogueDraftOpen: () => {
+      const snap = engine.profile.getData();
+      // Pass fresh draft state via a quick emitHud snapshot captured in GameEngine
+      void snap;
+      if (latestRogueSnap) dialogs.openRogueDraft(latestRogueSnap);
     },
     onCloseResult: () => {
       dialogs.closeResult();
@@ -139,7 +171,7 @@ function bootstrap(): void {
   window.addEventListener('keydown', (e) => {
     if (e.code === 'Space' && dialogs.isResultOpen()) {
       e.preventDefault();
-      dialogs.triggerResultReplay();
+      dialogs.triggerResultPrimary();
     }
   });
 

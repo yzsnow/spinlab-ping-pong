@@ -18,9 +18,14 @@ const SPIN_COLORS: Record<SpinType, THREE.Color> = {
   sidespin: new THREE.Color('#c084fc'),
 };
 const FEVER_CORE_COLOR = new THREE.Color('#fde047');
-const FEVER_OUTER_COLOR = new THREE.Color('#ff5a00');
 const PERFECT_SERVE_COLOR = new THREE.Color('#38bdf8');
 const PERFECT_SERVE_GOLD = new THREE.Color('#fef08a');
+const CHANCE_BALL_COLOR = new THREE.Color('#fbbf24');
+const CHANCE_BALL_RING = new THREE.Color('#34d399');
+const TRICK_SHOT_COLOR = new THREE.Color('#c084fc');
+const DROP_SHOT_COLOR = new THREE.Color('#38bdf8');
+const PERFECT_TIMING_COLOR = new THREE.Color('#34d399');
+const tmpSkillColor = new THREE.Color();
 
 interface TrailSample {
   x: number;
@@ -274,13 +279,29 @@ export class BallVisuals {
     this.mesh.visible = (ball.active || isServeReady || isServeToss) && fade > 0.02;
     this.mesh.position.set(ball.pos.x, ball.pos.y, ball.pos.z);
 
-    // Skill-ball energy aura (Fever Smash / Perfect Serve) + subtle spin tint on incoming heavy spin
+    // Skill-ball energy aura (Fever Smash / Golden Chance Ball / Trick / Perfect Serve)
     const isFever = Boolean(ball.active && ball.isFeverShot && fade > 0.25);
-    const isPerfect = Boolean(ball.active && ball.isPerfectServe && !isFever && fade > 0.25);
+    const isChance = Boolean(ball.active && ball.isChanceBall && !isFever && fade > 0.25);
+    const isTrick = Boolean(ball.active && ball.isTrickShot && !isFever && !isChance && fade > 0.25);
+    const isDrop = Boolean(ball.active && ball.isDropShot && !isFever && !isChance && !isTrick && fade > 0.25);
+    const isPerfectHit = Boolean(
+      ball.active && ball.isPerfectTiming && !isFever && !isChance && !isTrick && fade > 0.25,
+    );
+    const isPerfect = Boolean(
+      ball.active && ball.isPerfectServe && !isFever && !isChance && !isTrick && fade > 0.25,
+    );
     const spinInfo = classifySpin(ball.vel, ball.spin);
     const hasHeavyIncomingSpin =
-      ball.active && ball.vel.z > 0.4 && spinInfo.revPerSec >= 8 && !isFever && !isPerfect && fade > 0.35;
-    const hasSkillAura = isFever || isPerfect;
+      ball.active &&
+      ball.vel.z > 0.4 &&
+      spinInfo.revPerSec >= 8 &&
+      !isFever &&
+      !isChance &&
+      !isTrick &&
+      !isPerfect &&
+      !isPerfectHit &&
+      fade > 0.35;
+    const hasSkillAura = isFever || isChance || isTrick || isPerfect || isPerfectHit;
     this.auraMesh.visible = hasSkillAura || hasHeavyIncomingSpin;
     this.auraRing.visible = hasSkillAura;
     const ballMat = this.mesh.material as THREE.MeshStandardMaterial;
@@ -294,20 +315,41 @@ export class BallVisuals {
     if (hasSkillAura) {
       this.auraMesh.position.set(ball.pos.x, ball.pos.y, ball.pos.z);
       this.auraRing.position.set(ball.pos.x, ball.pos.y, ball.pos.z);
-      const pulse = 1.0 + Math.sin(nowSec * 28) * 0.22;
-      this.auraMesh.scale.setScalar(isFever ? pulse * 1.18 : pulse * 0.95);
-      this.auraRing.scale.setScalar(isFever ? 1.15 : 0.95);
-      this.auraRing.rotation.x += dt * 11;
-      this.auraRing.rotation.y += dt * 15;
+      const pulse = 1.0 + Math.sin(nowSec * (isChance ? 22 : 28)) * 0.22;
+      this.auraMesh.scale.setScalar(
+        isFever ? pulse * 1.18 : isChance ? pulse * 1.24 : pulse * 0.96,
+      );
+      this.auraRing.scale.setScalar(isFever ? 1.15 : isChance ? 1.32 : 0.95);
+      this.auraRing.rotation.x += dt * (isChance ? 8 : 11);
+      this.auraRing.rotation.y += dt * (isChance ? 12 : 15);
 
       const auraMat = this.auraMesh.material as THREE.MeshBasicMaterial;
       const ringMat = this.auraRing.material as THREE.MeshBasicMaterial;
       if (isFever) {
-        auraMat.color.copy(FEVER_OUTER_COLOR);
+        tmpSkillColor.set(ball.skillColor ?? '#ff5a00');
+        auraMat.color.copy(tmpSkillColor);
         auraMat.opacity = 0.52;
         ringMat.color.copy(FEVER_CORE_COLOR);
-        ballMat.emissive.set('#f59e0b');
+        ballMat.emissive.copy(tmpSkillColor);
         ballMat.emissiveIntensity = 0.95;
+      } else if (isChance) {
+        auraMat.color.copy(CHANCE_BALL_COLOR);
+        auraMat.opacity = 0.60;
+        ringMat.color.copy(CHANCE_BALL_RING);
+        ballMat.emissive.copy(CHANCE_BALL_COLOR);
+        ballMat.emissiveIntensity = 1.0;
+      } else if (isTrick) {
+        auraMat.color.copy(TRICK_SHOT_COLOR);
+        auraMat.opacity = 0.44;
+        ringMat.color.copy(TRICK_SHOT_COLOR);
+        ballMat.emissive.copy(TRICK_SHOT_COLOR);
+        ballMat.emissiveIntensity = 0.78;
+      } else if (isPerfectHit) {
+        auraMat.color.copy(PERFECT_TIMING_COLOR);
+        auraMat.opacity = 0.38;
+        ringMat.color.copy(PERFECT_SERVE_GOLD);
+        ballMat.emissive.copy(PERFECT_TIMING_COLOR);
+        ballMat.emissiveIntensity = 0.65;
       } else {
         auraMat.color.copy(PERFECT_SERVE_COLOR);
         auraMat.opacity = 0.42;
@@ -315,6 +357,15 @@ export class BallVisuals {
         ballMat.emissive.set('#38bdf8');
         ballMat.emissiveIntensity = 0.72;
       }
+    } else if (isDrop) {
+      this.auraMesh.visible = true;
+      this.auraMesh.position.set(ball.pos.x, ball.pos.y, ball.pos.z);
+      this.auraMesh.scale.setScalar(0.86);
+      const auraMat = this.auraMesh.material as THREE.MeshBasicMaterial;
+      auraMat.color.copy(DROP_SHOT_COLOR);
+      auraMat.opacity = 0.25;
+      ballMat.emissive.copy(DROP_SHOT_COLOR);
+      ballMat.emissiveIntensity = 0.32;
     } else if (hasHeavyIncomingSpin) {
       this.auraMesh.position.set(ball.pos.x, ball.pos.y, ball.pos.z);
       this.auraMesh.scale.setScalar(0.84 + Math.sin(nowSec * 16) * 0.08);
@@ -373,17 +424,27 @@ export class BallVisuals {
 
       const innerMat = this.reticleInner.material as THREE.MeshBasicMaterial;
       const outerMat = this.reticleOuter.material as THREE.MeshBasicMaterial;
-      if (reticleAligned) {
+      if (ball.isChanceBall) {
+        const pulse = 1.15 + Math.sin(nowSec * 18) * 0.14;
+        this.reticleInner.scale.set(pulse, pulse, 1);
+        innerMat.color.set('#fbbf24');
+        outerMat.color.set('#34d399');
+        innerMat.opacity = 0.98;
+        outerMat.opacity = 0.92;
+      } else if (reticleAligned) {
+        this.reticleInner.scale.set(1, 1, 1);
         innerMat.color.set('#34d399');
         outerMat.color.set('#34d399');
         innerMat.opacity = 0.92;
         outerMat.opacity = 0.85;
       } else if (intercept.time < 0.24) {
+        this.reticleInner.scale.set(1, 1, 1);
         innerMat.color.set('#fbbf24');
         outerMat.color.set('#fbbf24');
         innerMat.opacity = 0.85;
         outerMat.opacity = 0.78;
       } else {
+        this.reticleInner.scale.set(1, 1, 1);
         innerMat.color.set('#38bdf8');
         outerMat.color.set('#38bdf8');
         innerMat.opacity = 0.68;
@@ -440,11 +501,19 @@ export class BallVisuals {
       }
       const { spinType } = classifySpin(ball.vel, ball.spin);
       const col = isFever
-        ? FEVER_OUTER_COLOR
-        : isPerfect
-          ? PERFECT_SERVE_COLOR
-          : SPIN_COLORS[spinType];
-      const baseWidth = isFever ? 0.044 : isPerfect ? 0.032 : 0.014;
+        ? tmpSkillColor.set(ball.skillColor ?? '#ff5a00').clone()
+        : isChance
+          ? CHANCE_BALL_COLOR
+          : isTrick
+            ? TRICK_SHOT_COLOR
+            : isPerfectHit
+              ? PERFECT_TIMING_COLOR
+              : isDrop
+                ? DROP_SHOT_COLOR
+                : isPerfect
+                  ? PERFECT_SERVE_COLOR
+                  : SPIN_COLORS[spinType];
+      const baseWidth = isFever ? 0.044 : isChance ? 0.036 : isTrick || isPerfect ? 0.032 : isPerfectHit ? 0.024 : 0.014;
       this.history.push({ x: ball.pos.x, y: ball.pos.y, z: ball.pos.z, width: baseWidth, color: col });
       if (this.history.length > TRAIL_LEN) this.history.shift();
     } else if (this.history.length > 0) {

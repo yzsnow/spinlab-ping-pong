@@ -6,6 +6,7 @@ import type {
   PracticeStats,
   SpinPreset,
 } from '../types';
+import { clearBallCombatFlags } from '../physics/BallPhysics';
 import { BALL_RADIUS, TABLE_HALF_WIDTH, TABLE_HEIGHT } from '../physics/constants';
 import { solveShotVelocity } from '../physics/TrajectoryPredictor';
 
@@ -175,8 +176,7 @@ export class PracticeMode {
     ball.bouncesOnAI = 0;
     ball.hitNet = false;
     ball.isServeBall = false;
-    ball.isFeverShot = false;
-    ball.isPerfectServe = false;
+    clearBallCombatFlags(ball);
 
     this.playerHitCurrentBall = false;
     this.ballLandedOnAISide = false;

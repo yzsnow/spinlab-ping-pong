@@ -23,6 +23,7 @@ export class EffectsManager {
   private particles: Particle[] = [];
   private ripples: Ripple[] = [];
   private targetMeshes = new Map<string, THREE.Group>();
+  private shieldMesh: THREE.Mesh;
   private scene: THREE.Scene;
 
   constructor(scene: THREE.Scene) {
@@ -62,6 +63,29 @@ export class EffectsManager {
       scene.add(mesh);
       this.ripples.push({ mesh, life: 0, maxLife: 0.35, active: false });
     }
+
+    // Translucent cyan Guard Shield energy barrier behind player baseline
+    this.shieldMesh = new THREE.Mesh(
+      new THREE.PlaneGeometry(1.72, 0.24),
+      new THREE.MeshBasicMaterial({
+        color: '#22d3ee',
+        transparent: true,
+        opacity: 0.32,
+        side: THREE.DoubleSide,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      }),
+    );
+    this.shieldMesh.position.set(0, 0.90, 1.48);
+    this.shieldMesh.visible = false;
+    scene.add(this.shieldMesh);
+  }
+
+  updateShield(active: boolean, nowSec: number): void {
+    this.shieldMesh.visible = active;
+    if (!active) return;
+    const mat = this.shieldMesh.material as THREE.MeshBasicMaterial;
+    mat.opacity = 0.24 + Math.sin(nowSec * 9) * 0.12;
   }
 
   spawnImpactBurst(pos: Vec3, colorHex: string, count = 12, speed = 2.8): void {
@@ -212,6 +236,34 @@ export class EffectsManager {
       );
       innerRing.position.z = 0.005;
       group.add(innerRing);
+    }
+
+    // Floating label badge for Roguelike power-up rings
+    if (t.label) {
+      const lc = document.createElement('canvas');
+      lc.width = 256;
+      lc.height = 64;
+      const lctx = lc.getContext('2d')!;
+      lctx.fillStyle = 'rgba(6, 12, 24, 0.82)';
+      lctx.strokeStyle = t.color;
+      lctx.lineWidth = 4;
+      lctx.beginPath();
+      lctx.roundRect(10, 6, 236, 52, 26);
+      lctx.fill();
+      lctx.stroke();
+      lctx.fillStyle = '#ffffff';
+      lctx.font = 'bold 28px system-ui, sans-serif';
+      lctx.textAlign = 'center';
+      lctx.textBaseline = 'middle';
+      lctx.fillText(t.label, 128, 33);
+      const tex = new THREE.CanvasTexture(lc);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      const sprite = new THREE.Sprite(
+        new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false }),
+      );
+      sprite.scale.set(0.32, 0.08, 1);
+      sprite.position.set(0, t.radius + 0.09, 0);
+      group.add(sprite);
     }
 
     return group;

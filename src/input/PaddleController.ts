@@ -4,6 +4,7 @@ import type {
   ControlMode,
   Handedness,
   PaddleState,
+  RallySpinCommand,
   ServeSpinKey,
   Vec3,
 } from '../types';
@@ -42,6 +43,7 @@ export class PaddleController {
   private pointerY = 0;
   private pointerActive = false;
   private mouseLeftDown = false;
+  private mouseRightDown = false;
   private swingTimer = 0;
   private pendingServe = false;
   private pendingHighToss = false;
@@ -97,12 +99,15 @@ export class PaddleController {
         this.swingTimer = 0.16;
         this.pendingServe = true;
         this.pendingHighToss = false;
+      } else if (e.button === 2) {
+        this.mouseRightDown = true;
       }
       updateCoords(e);
     };
 
     const onPointerUp = (e: PointerEvent) => {
       if (e.button === 0) this.mouseLeftDown = false;
+      else if (e.button === 2) this.mouseRightDown = false;
     };
 
     const onContextMenu = (e: MouseEvent) => {
@@ -144,6 +149,7 @@ export class PaddleController {
       this.heldKeys.clear();
       this.spaceDownAtSec = null;
       this.mouseLeftDown = false;
+      this.mouseRightDown = false;
     };
 
     el.addEventListener('pointermove', onPointerMove);
@@ -173,7 +179,7 @@ export class PaddleController {
     this.domElement = null;
   }
 
-  feedSyntheticMouse(ndcX: number, ndcYTopDown: number, leftDown: boolean): void {
+  feedSyntheticMouse(ndcX: number, ndcYTopDown: number, leftDown: boolean, rightDown = false): void {
     this.pointerActive = true;
     this.pointerX = ndcX;
     this.pointerY = ndcYTopDown;
@@ -183,6 +189,35 @@ export class PaddleController {
       this.swingTimer = 0.16;
     }
     this.mouseLeftDown = leftDown;
+    this.mouseRightDown = rightDown;
+  }
+
+  isRightMouseHeld(): boolean {
+    return this.mouseRightDown;
+  }
+
+  isDropShotRequested(): boolean {
+    return this.mouseRightDown || this.heldKeys.has('KeyS');
+  }
+
+  getRallySpinCommand(): RallySpinCommand {
+    if (this.mouseRightDown) return 'drop_shot';
+    if (this.heldKeys.has('KeyS')) {
+      return this.mouseLeftDown || this.swingTimer > 0 ? 'backspin_chop' : 'drop_shot';
+    }
+    if (this.heldKeys.has('KeyA')) return 'left_sidespin';
+    if (this.heldKeys.has('KeyD')) return 'right_sidespin';
+    if (this.heldKeys.has('KeyW')) return 'topspin';
+
+    // Swipe-direction spin detection from live paddle velocity
+    const vx = this.paddle.vel.x;
+    const vy = this.paddle.vel.y;
+    if (vy >= 2.3 && vy > Math.abs(vx) * 0.85) return 'topspin';
+    if (vy <= -1.9 && Math.abs(vy) > Math.abs(vx) * 0.85) return 'backspin_chop';
+    if (Math.abs(vx) >= 3.6 && Math.abs(vx) > Math.abs(vy) * 1.35) {
+      return vx < 0 ? 'left_sidespin' : 'right_sidespin';
+    }
+    return 'none';
   }
 
   getActiveServeSpinKey(): ServeSpinKey {

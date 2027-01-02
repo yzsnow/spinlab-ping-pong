@@ -43,7 +43,7 @@ export class UpdateManager {
   private state: UpdateStatusPayload['state'] = 'idle';
   private latestVersion: string | null = null;
   private releaseUrl = GITHUB_RELEASES_URL;
-  private currentVersion = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '1.1.1';
+  private currentVersion = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '1.2.0';
   private callbacks: UpdateManagerCallbacks;
 
   private lobbyBtn = document.getElementById('btn-lobby-update') as HTMLButtonElement | null;
@@ -185,32 +185,32 @@ export class UpdateManager {
     }
 
     if (payload.state === 'checking') {
-      this.setActionText('⏳ 检查中...', true);
+      this.setActionText('检查中...', true);
     } else if (payload.state === 'available') {
       const ver = this.latestVersion ? `v${this.latestVersion}` : '新版本';
-      this.setActionText(`⬇ 下载更新 ${ver}`, false, true);
-      this.showBanner(`发现新版本 ${ver}`, '来自 GitHub Releases，点击立即在线下载更新', `⬇ 下载 ${ver}`);
-      this.callbacks.onCallout?.(`发现新版本 ${ver}`, '点击右上角或设置中的更新按钮即可在线升级', 'gold');
+      this.setActionText(`下载更新 ${ver}`, false, true);
+      this.showBanner(`发现新版本 ${ver}`, '点击立即在线下载更新', `下载 ${ver}`);
+      this.callbacks.onCallout?.(`发现新版本 ${ver}`, '在设置或右上角点击即可升级', 'gold');
     } else if (payload.state === 'downloading') {
       const pct = payload.percent ?? 0;
-      this.setActionText(`⬇ 下载中 ${pct}%`, true, true);
-      this.showBanner(`正在下载新版本 (${pct}%)`, '下载完成后将提示一键重启安装', `${pct}%`);
+      this.setActionText(`下载中 ${pct}%`, true, true);
+      this.showBanner(`正在下载 (${pct}%)`, '完成后提示重启安装', `${pct}%`);
       if (this.bannerAction) this.bannerAction.disabled = true;
     } else if (payload.state === 'downloaded') {
       const ver = this.latestVersion ? `v${this.latestVersion}` : '新版本';
-      this.setActionText('🚀 重启并安装', false, true);
-      this.showBanner(`新版本 ${ver} 已就绪!`, '点击立即重启应用完成更新', '🚀 重启安装');
+      this.setActionText('重启并安装', false, true);
+      this.showBanner(`新版本 ${ver} 已就绪`, '点击重启完成安装', '重启安装');
       if (this.bannerAction) this.bannerAction.disabled = false;
-      this.callbacks.onCallout?.(`新版本 ${ver} 下载完成`, '点击「重启安装」即可升级到最新版', 'good');
+      this.callbacks.onCallout?.(`新版本 ${ver} 下载完成`, '点击「重启安装」即可升级', 'good');
     } else if (payload.state === 'not-available') {
-      this.setActionText('🔄 检查更新', false, false);
+      this.setActionText('检查更新', false, false);
       if (!payload.silent) {
         this.callbacks.onCallout?.('已是最新版本', `当前版本 v${this.currentVersion}`, 'good');
       }
     } else if (payload.state === 'error') {
-      this.setActionText('🔄 重新检查', false, false);
+      this.setActionText('重新检查', false, false);
       if (!payload.silent && msg) {
-        this.callbacks.onCallout?.('在线更新提示', msg, 'warn');
+        this.callbacks.onCallout?.('更新提示', msg, 'warn');
       }
     }
   }
@@ -221,7 +221,7 @@ export class UpdateManager {
       this.settingsBtn.disabled = disabled;
     }
     if (this.lobbyBtn) {
-      this.lobbyBtn.textContent = highlight ? text : `🔄 更新 (${`v${this.currentVersion}`})`;
+      this.lobbyBtn.textContent = highlight ? text : `更新 · v${this.currentVersion}`;
       this.lobbyBtn.disabled = disabled;
       this.lobbyBtn.classList.toggle('update-ready-pill', highlight);
     }

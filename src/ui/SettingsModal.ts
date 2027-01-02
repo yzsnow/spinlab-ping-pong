@@ -29,6 +29,7 @@ export class SettingsModal {
   private optControlMode: HTMLSelectElement;
   private optCameraView: HTMLSelectElement;
   private optHandedness: HTMLSelectElement;
+  private optMatchBestOf: HTMLSelectElement;
   private optAssist: HTMLSelectElement;
   private optSensitivity: HTMLInputElement;
   private lblSensitivity: HTMLElement;
@@ -37,6 +38,7 @@ export class SettingsModal {
   private optVolume: HTMLInputElement;
   private lblVolume: HTMLElement;
   private optFever: HTMLInputElement;
+  private optAutoFever: HTMLInputElement;
   private optRealisticSpin: HTMLInputElement;
   private optLandingHint: HTMLInputElement;
   private optStrikeReticle: HTMLInputElement;
@@ -49,12 +51,18 @@ export class SettingsModal {
   private optFullscreen: HTMLInputElement;
   private optGraphicsQuality: HTMLSelectElement;
   private optFpsLimit: HTMLSelectElement;
+  private tabButtons: HTMLButtonElement[];
+  private tabPanels: HTMLElement[];
 
   constructor(callbacks: SettingsCallbacks) {
     this.dialog = document.getElementById('settings-dialog') as HTMLDialogElement;
+    this.tabButtons = Array.from(this.dialog.querySelectorAll<HTMLButtonElement>('[data-settings-tab]'));
+    this.tabPanels = Array.from(this.dialog.querySelectorAll<HTMLElement>('[data-settings-panel]'));
+    this.bindSettingsTabs();
     this.optControlMode = document.getElementById('opt-control-mode') as HTMLSelectElement;
     this.optCameraView = document.getElementById('opt-camera-view') as HTMLSelectElement;
     this.optHandedness = document.getElementById('opt-handedness') as HTMLSelectElement;
+    this.optMatchBestOf = document.getElementById('opt-match-bestof') as HTMLSelectElement;
     this.optAssist = document.getElementById('opt-assist') as HTMLSelectElement;
     this.optSensitivity = document.getElementById('opt-sensitivity') as HTMLInputElement;
     this.lblSensitivity = document.getElementById('lbl-sensitivity')!;
@@ -63,6 +71,7 @@ export class SettingsModal {
     this.optVolume = document.getElementById('opt-volume') as HTMLInputElement;
     this.lblVolume = document.getElementById('lbl-volume')!;
     this.optFever = document.getElementById('opt-fever') as HTMLInputElement;
+    this.optAutoFever = document.getElementById('opt-auto-fever') as HTMLInputElement;
     this.optRealisticSpin = document.getElementById('opt-realistic-spin') as HTMLInputElement;
     this.optLandingHint = document.getElementById('opt-landing-hint') as HTMLInputElement;
     this.optStrikeReticle = document.getElementById('opt-strike-reticle') as HTMLInputElement;
@@ -87,6 +96,10 @@ export class SettingsModal {
     this.optHandedness.addEventListener('change', () => {
       callbacks.onChange({ handedness: this.optHandedness.value as GameSettings['handedness'] });
     });
+    this.optMatchBestOf.addEventListener('change', () => {
+      const v = Number(this.optMatchBestOf.value);
+      callbacks.onChange({ matchBestOf: v === 1 ? 1 : v === 5 ? 5 : 3 });
+    });
     this.optAssist.addEventListener('change', () => {
       callbacks.onChange({ assistLevel: this.optAssist.value as GameSettings['assistLevel'] });
     });
@@ -107,6 +120,9 @@ export class SettingsModal {
     });
     this.optFever.addEventListener('change', () => {
       callbacks.onChange({ feverEnabled: this.optFever.checked });
+    });
+    this.optAutoFever.addEventListener('change', () => {
+      callbacks.onChange({ autoFeverSmash: this.optAutoFever.checked });
     });
     this.optRealisticSpin.addEventListener('change', () => {
       callbacks.onChange({ realisticSpin: this.optRealisticSpin.checked });
@@ -155,6 +171,43 @@ export class SettingsModal {
     });
   }
 
+  private bindSettingsTabs(): void {
+    const activate = (id: string) => {
+      for (const btn of this.tabButtons) {
+        const active = btn.dataset.settingsTab === id;
+        btn.classList.toggle('active', active);
+        btn.setAttribute('aria-selected', String(active));
+      }
+      for (const panel of this.tabPanels) {
+        panel.classList.toggle('hidden', panel.dataset.settingsPanel !== id);
+      }
+    };
+
+    this.tabButtons.forEach((btn, idx) => {
+      btn.addEventListener('click', () => {
+        if (btn.dataset.settingsTab) activate(btn.dataset.settingsTab);
+      });
+      btn.addEventListener('keydown', (e) => {
+        let nextIdx = -1;
+        if (e.code === 'ArrowDown' || e.code === 'ArrowRight') {
+          nextIdx = (idx + 1) % this.tabButtons.length;
+        } else if (e.code === 'ArrowUp' || e.code === 'ArrowLeft') {
+          nextIdx = (idx - 1 + this.tabButtons.length) % this.tabButtons.length;
+        } else if (e.code === 'Home') {
+          nextIdx = 0;
+        } else if (e.code === 'End') {
+          nextIdx = this.tabButtons.length - 1;
+        }
+        if (nextIdx >= 0) {
+          e.preventDefault();
+          const target = this.tabButtons[nextIdx];
+          if (target.dataset.settingsTab) activate(target.dataset.settingsTab);
+          target.focus();
+        }
+      });
+    });
+  }
+
   open(): void {
     if (!this.dialog.open) {
       this.dialog.showModal();
@@ -165,6 +218,7 @@ export class SettingsModal {
     this.optControlMode.value = settings.controlMode;
     this.optCameraView.value = settings.cameraView;
     this.optHandedness.value = settings.handedness;
+    this.optMatchBestOf.value = String(settings.matchBestOf);
     this.optAssist.value = settings.assistLevel === 'pro' ? 'standard' : settings.assistLevel;
     this.optSensitivity.value = String(settings.sensitivity);
     this.lblSensitivity.textContent = `${settings.sensitivity.toFixed(2)}×`;
@@ -173,6 +227,7 @@ export class SettingsModal {
     this.optVolume.value = String(settings.masterVolume);
     this.lblVolume.textContent = `${Math.round(settings.masterVolume * 100)}%`;
     this.optFever.checked = settings.feverEnabled;
+    this.optAutoFever.checked = settings.autoFeverSmash;
     this.optRealisticSpin.checked = settings.realisticSpin;
     this.optLandingHint.checked = settings.showLandingHint;
     this.optStrikeReticle.checked = settings.showStrikeReticle;

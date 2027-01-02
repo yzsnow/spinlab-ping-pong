@@ -44,6 +44,47 @@ export function createRubberNormalMap(): THREE.CanvasTexture {
 }
 
 /**
+ * Generates a pronounced outward pips normal map for short/long-pips rubbers (e.g. 563-SP / C8-LP).
+ */
+export function createPipsOutNormalMap(): THREE.CanvasTexture {
+  const size = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  const img = ctx.createImageData(size, size);
+  const data = img.data;
+
+  const cell = 8;
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const cx = (x % cell) / cell - 0.5;
+      const cy = (y % cell) / cell - 0.5;
+      const dist = Math.hypot(cx, cy);
+      let nx = 0;
+      let ny = 0;
+      if (dist > 0.18 && dist < 0.42) {
+        nx = (cx / dist) * 0.72;
+        ny = (cy / dist) * 0.72;
+      }
+      const nz = Math.sqrt(Math.max(0.12, 1 - nx * nx - ny * ny));
+      const idx = (y * size + x) * 4;
+      data[idx] = Math.round((nx * 0.5 + 0.5) * 255);
+      data[idx + 1] = Math.round((ny * 0.5 + 0.5) * 255);
+      data[idx + 2] = Math.round((nz * 0.5 + 0.5) * 255);
+      data[idx + 3] = 255;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(5.5, 5.5);
+  return tex;
+}
+
+/**
  * Generates a 5-ply wood + dual dark carbon laminate edge texture for the paddle blade rim.
  */
 export function createWoodLaminateTexture(): THREE.CanvasTexture {

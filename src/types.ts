@@ -4,7 +4,7 @@ export interface Vec3 {
   z: number;
 }
 
-export type GameModeId = 'tour' | 'match' | 'versus' | 'arcade' | 'practice' | 'tutorial';
+export type GameModeId = 'tour' | 'match' | 'roguelike' | 'versus' | 'arcade' | 'practice' | 'tutorial';
 export type ControlMode = 'mouse' | 'camera';
 export type CameraViewId = 'standard' | 'low' | 'high' | 'broadcast';
 export type AssistLevel = 'casual' | 'standard' | 'pro';
@@ -17,6 +17,188 @@ export type SpinType = 'flat' | 'topspin' | 'backspin' | 'sidespin';
 
 export type PaddleSkinId = 'classic' | 'cyber' | 'dragon' | 'frost' | 'phantom' | 'gold';
 export type TableThemeId = 'olympic' | 'emerald' | 'cyber' | 'grandslam';
+export type PaddleUltimateStyle = 'classic' | 'cyber' | 'dragon' | 'frost' | 'phantom' | 'gold';
+export type BladeTimbre = 'wood' | 'alc' | 'zlc' | 'def';
+export type BladeShape = 'standard' | 'cybershape' | 'oversize';
+export type BladeMechanic =
+  | 'wood_streak'
+  | 'cybershape_punch'
+  | 'w968_surge'
+  | 'chop_counter'
+  | 'alc_chiquita'
+  | 'szlc_crit';
+
+export type RubberId =
+  | 'h3_neo'
+  | 't05'
+  | 'd09c'
+  | 'd64'
+  | 'raw_pips'
+  | 'blue_h3'
+  | 'long_pips'
+  | 'anti_spin';
+export type RubberCategory = 'tacky' | 'tension' | 'short_pips' | 'long_pips' | 'anti';
+export type RubberAcousticStyle = 'tacky' | 'crisp' | 'oiled_blue' | 'pips' | 'mute';
+export type BallBounceMod = 'none' | 'sink_kick' | 'dead_drop' | 'side_kick' | 'back_jump';
+
+export interface RubberDef {
+  id: RubberId;
+  name: string;
+  codeLabel: string;
+  category: RubberCategory;
+  categoryLabel: string;
+  price: number;
+  faceColor: string;
+  spongeColor: string;
+  surfaceKind: 'inverted' | 'pips' | 'mirror';
+  stats: { speed: number; spin: number; control: number; deception: number };
+  speedMult: number;
+  spinMult: number;
+  arcClearanceDelta: number;
+  spinSensitivityMult: number;
+  spinReversalRatio: number;
+  wobbleStrength: number;
+  postureDamageBonus: number;
+  aiAimErrorBonus: number;
+  bounceMod: BallBounceMod;
+  acousticStyle: RubberAcousticStyle;
+  tagline: string;
+  mechanicDesc: string;
+}
+
+export type ArmedSkillId =
+  | 'none'
+  | 'trick'
+  | 'frost_chop'
+  | 'gravity_well'
+  | 'net_cord_magic'
+  | 'banana_flick'
+  | 'ultimate';
+
+export type RallySpinCommand =
+  | 'none'
+  | 'topspin'
+  | 'backspin_chop'
+  | 'drop_shot'
+  | 'left_sidespin'
+  | 'right_sidespin';
+
+export type TacticalSkillId =
+  | 'trick_shot'
+  | 'bullet_time'
+  | 'frost_chop'
+  | 'gravity_well'
+  | 'net_cord_magic'
+  | 'banana_flick'
+  | 'guard_shield'
+  | 'power_counter';
+
+export type UltimateSkillId =
+  | 'auto_paddle'
+  | 'ult_classic'
+  | 'ult_cyber'
+  | 'ult_dragon'
+  | 'ult_frost'
+  | 'ult_phantom'
+  | 'ult_gold';
+
+export interface SkillLoadout {
+  slotQ: TacticalSkillId;
+  slotE: TacticalSkillId;
+  slotUlt: UltimateSkillId;
+}
+
+export interface TacticalSkillDef {
+  id: TacticalSkillId;
+  icon: string;
+  name: string;
+  shortName: string;
+  cost: number;
+  kind: 'armed_shot' | 'instant';
+  description: string;
+  color: string;
+}
+
+export interface UltimateSkillDef {
+  id: UltimateSkillId;
+  icon: string;
+  name: string;
+  shortName: string;
+  description: string;
+  style: PaddleUltimateStyle | 'auto';
+}
+
+export type RoguePerkId =
+  | 'giant_paddle'
+  | 'shrink_ai'
+  | 'start_shield'
+  | 'energy_turbo'
+  | 'skill_discount'
+  | 'frost_touch'
+  | 'crusher_blow'
+  | 'spin_vortex'
+  | 'accelerate_rally'
+  | 'ult_refund'
+  | 'golden_crit'
+  | 'time_lord'
+  | 'second_bounce_ghost'
+  | 'extra_heart'
+  | 'gravity_chaos';
+
+export type RogueRingEffect =
+  | 'freeze_ai'
+  | 'giant_pad'
+  | 'shrink_ai'
+  | 'energy_burst'
+  | 'double_point'
+  | 'shield_up';
+
+export interface RoguePerkDef {
+  id: RoguePerkId;
+  icon: string;
+  name: string;
+  description: string;
+  maxStacks: number;
+  rarity: 'common' | 'rare' | 'epic';
+  color: string;
+}
+
+export interface RogueSnapshot {
+  stage: number;
+  isEndless: boolean;
+  rivalName: string;
+  rivalTitle: string;
+  mutatorText: string;
+  hearts: number;
+  maxHearts: number;
+  perks: Array<{ def: RoguePerkDef; stacks: number }>;
+  draftChoices: RoguePerkDef[];
+  awaitingDraft: boolean;
+  mainRunClearedPendingChoice: boolean;
+  giantPadActive: boolean;
+  shrinkAiActive: boolean;
+  doublePointArmed: boolean;
+  shieldCharges: number;
+}
+
+export interface PaddleTrait {
+  archetype: string;
+  passiveName: string;
+  passiveDesc: string;
+  ultimateName: string;
+  ultimateDesc: string;
+  timbre: BladeTimbre;
+  shape: BladeShape;
+  bladeMechanic: BladeMechanic;
+  stats: { speed: number; spin: number; control: number; power: number };
+  energyGainMult: number;
+  postureBreakMult: number;
+  dropShotBonus: number;
+  spinCurveMult: number;
+  bulletTimeSec: number;
+  sweetSpotBonus: number;
+  ultimateStyle: PaddleUltimateStyle;
+}
 
 export interface PaddleSkin {
   id: PaddleSkinId;
@@ -28,6 +210,7 @@ export interface PaddleSkin {
   rimColor: string;
   sparkColor: string;
   handleColor: string;
+  trait: PaddleTrait;
 }
 
 export interface TableTheme {
@@ -58,6 +241,7 @@ export interface TournamentStage {
   tableTheme: TableThemeId;
   rivalPaddleColor: string;
   targetPoints: number;
+  bestOfGames: 1 | 3 | 5;
   rewardCoins: number;
   rewardXp: number;
 }
@@ -93,6 +277,16 @@ export interface BallState {
   isServeBall: boolean;
   isFeverShot?: boolean;
   isPerfectServe?: boolean;
+  isChanceBall?: boolean;
+  isDropShot?: boolean;
+  isTrickShot?: boolean;
+  isPerfectTiming?: boolean;
+  skillColor?: string;
+  bounceMod?: BallBounceMod;
+  wobbleStrength?: number;
+  wobblePhase?: number;
+  rubberAiErrorBonus?: number;
+  isWrongFootTrick?: boolean;
 }
 
 export interface PaddleState {
@@ -125,6 +319,25 @@ export interface CollisionEvent {
   bullseye?: boolean;
   spinMag?: number;
   isFeverSmash?: boolean;
+  isDropShot?: boolean;
+  isTrickShot?: boolean;
+  isPerfectTiming?: boolean;
+  isChanceKiller?: boolean;
+  ultimateStyle?: PaddleUltimateStyle;
+  isSpinCounter?: boolean;
+  isDefensiveChop?: boolean;
+  spinCommandUsed?: RallySpinCommand;
+  activeSkillUsed?:
+    | 'trick'
+    | 'frost_chop'
+    | 'gravity_well'
+    | 'power_counter'
+    | 'net_cord_magic'
+    | 'banana_flick';
+  usedForehand?: boolean;
+  rubberIdUsed?: RubberId;
+  triggeredWoodStreak?: boolean;
+  triggeredChopCounter?: boolean;
 }
 
 export interface ArcadeTarget {
@@ -140,6 +353,9 @@ export interface ArcadeTarget {
   spawnTime: number;
   alive: boolean;
   color: string;
+  passThrough?: boolean;
+  ringEffect?: RogueRingEffect;
+  label?: string;
 }
 
 export interface ShotTelemetry {
@@ -156,6 +372,7 @@ export interface GameSettings {
   handedness: Handedness;
   assistLevel: AssistLevel;
   aiDifficulty: AIDifficulty;
+  matchBestOf: 1 | 3 | 5;
   sensitivity: number;
   showLandingHint: boolean;
   showStrikeReticle: boolean;
@@ -166,6 +383,7 @@ export interface GameSettings {
   masterVolume: number;
   muted: boolean;
   feverEnabled: boolean;
+  autoFeverSmash: boolean;
   crowdAudioEnabled: boolean;
   realisticSpin: boolean;
   replayEnabled: boolean;
@@ -184,6 +402,7 @@ export const DEFAULT_SETTINGS: GameSettings = {
   handedness: 'right',
   assistLevel: 'casual',
   aiDifficulty: 'club',
+  matchBestOf: 3,
   sensitivity: 1.0,
   showLandingHint: true,
   showStrikeReticle: true,
@@ -194,6 +413,7 @@ export const DEFAULT_SETTINGS: GameSettings = {
   masterVolume: 0.75,
   muted: false,
   feverEnabled: true,
+  autoFeverSmash: false,
   crowdAudioEnabled: true,
   realisticSpin: false,
   replayEnabled: true,
@@ -225,6 +445,7 @@ export type MatchPhase =
   | 'SERVE_IN_FLIGHT'
   | 'RALLY'
   | 'POINT_END'
+  | 'GAME_END'
   | 'MATCH_OVER';
 
 export interface MatchSnapshot {
@@ -232,6 +453,11 @@ export interface MatchSnapshot {
   playerScore: number;
   aiScore: number;
   targetPoints: number;
+  bestOfGames: 1 | 3 | 5;
+  playerGames: number;
+  aiGames: number;
+  currentGameNumber: number;
+  gameHistory: Array<{ player: number; ai: number }>;
   server: 'player' | 'ai';
   isDeuce: boolean;
   isMatchPoint: boolean;
@@ -270,15 +496,18 @@ export interface CareerStats {
   totalTargetsHit: number;
   arcadeHighScore: number;
   feverSmashes: number;
+  bestRogueStage?: number;
 }
 
 export interface VersusConfig {
   targetPoints: 5 | 11;
+  bestOfGames?: 1 | 3 | 5;
   leftSideControl: 'mouse' | 'camera';
 }
 
 export interface VersusSnapshot {
   targetPoints: 5 | 11;
+  bestOfGames?: 1 | 3 | 5;
   leftSideControl: 'mouse' | 'camera';
   p1FeverEnergy: number;
   p2FeverEnergy: number;
@@ -303,6 +532,9 @@ export interface PlayerProfileData {
   xp: number;
   unlockedPaddles: PaddleSkinId[];
   equippedPaddle: PaddleSkinId;
+  unlockedRubbers?: RubberId[];
+  forehandRubber?: RubberId;
+  backhandRubber?: RubberId;
   unlockedThemes: TableThemeId[];
   equippedTheme: TableThemeId;
   unlockedTourStage: number; // 1..5
@@ -310,11 +542,12 @@ export interface PlayerProfileData {
   unlockedAchievements: string[];
   completedTutorials: number[];
   tutorialPromptSeen: boolean;
+  skillLoadout?: SkillLoadout;
   stats: CareerStats;
 }
 
 export interface MatchResultSummary {
-  mode: 'tour' | 'match' | 'arcade';
+  mode: 'tour' | 'match' | 'arcade' | 'roguelike';
   won: boolean;
   headline: string;
   subtitle: string;
@@ -327,6 +560,31 @@ export interface MatchResultSummary {
   highlightStatValue: string;
   newAchievements: AchievementDef[];
   nextTourStage: number | null;
+  canContinueEndless?: boolean;
+}
+
+export interface CombatSnapshot {
+  aiPosture: number; // 0..100
+  aiPostureBroken: boolean;
+  aiSlowed: boolean;
+  aiWeaknessLabel: string;
+  armedSkill: ArmedSkillId;
+  bulletTimeRemaining: number; // sec
+  bulletTimeDuration: number; // sec
+  shieldCharges: number;
+  powerCounterRemaining: number;
+  dropShotActive: boolean;
+  paddleArchetype: string;
+  paddleUltimateName: string;
+  slotQ: TacticalSkillDef;
+  slotE: TacticalSkillDef;
+  slotQCost: number;
+  slotECost: number;
+  slotUltId: UltimateSkillId;
+  bladeName?: string;
+  forehandRubber?: RubberDef;
+  backhandRubber?: RubberDef;
+  isTwiddled?: boolean;
 }
 
 export interface HudSnapshot {
@@ -336,6 +594,8 @@ export interface HudSnapshot {
   replayPlaying?: boolean;
   feverEnergy: number; // 0..100
   feverReady: boolean;
+  combat?: CombatSnapshot;
+  rogue?: RogueSnapshot;
   telemetry: ShotTelemetry;
   match: MatchSnapshot;
   arcade: ArcadeSnapshot;

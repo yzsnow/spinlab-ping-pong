@@ -155,6 +155,31 @@ export function integrateBallRK4(
   spin.z *= decay;
 }
 
+export function clearBallCombatFlags(ball: BallState): void {
+  ball.isFeverShot = false;
+  ball.isPerfectServe = false;
+  ball.isChanceBall = false;
+  ball.isDropShot = false;
+  ball.isTrickShot = false;
+  ball.isPerfectTiming = false;
+  ball.skillColor = undefined;
+  ball.bounceMod = 'none';
+  ball.wobbleStrength = 0;
+  ball.wobblePhase = 0;
+  ball.rubberAiErrorBonus = 0;
+  ball.isWrongFootTrick = false;
+}
+
+/**
+ * Applies a subtle zero-mean sinusoidal lateral flutter in flight for long/short-pips
+ * "knuckleball" wobbles heading toward the AI half (keeps landing center accurate).
+ */
+export function applyAirWobble(ball: BallState, dt: number): void {
+  if (!ball.wobbleStrength || ball.wobbleStrength <= 0 || ball.vel.z >= -0.25) return;
+  ball.wobblePhase = (ball.wobblePhase ?? 0) + dt * 24;
+  ball.pos.x += Math.sin(ball.wobblePhase) * ball.wobbleStrength * 0.14 * dt;
+}
+
 export function createBallState(): BallState {
   return {
     pos: { x: 0, y: 1.05, z: 1.25 },
@@ -168,6 +193,12 @@ export function createBallState(): BallState {
     bouncesOnAI: 0,
     hitNet: false,
     isServeBall: false,
+    isFeverShot: false,
+    isPerfectServe: false,
+    isChanceBall: false,
+    isDropShot: false,
+    isTrickShot: false,
+    isPerfectTiming: false,
   };
 }
 

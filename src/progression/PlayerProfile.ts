@@ -2,11 +2,15 @@ import type {
   AchievementDef,
   PaddleSkinId,
   PlayerProfileData,
+  RubberId,
+  SkillLoadout,
   TableThemeId,
 } from '../types';
 import {
   ACHIEVEMENTS,
+  DEFAULT_SKILL_LOADOUT,
   PADDLE_SKINS,
+  RUBBER_SHEETS,
   TABLE_THEMES,
   TOURNAMENT_STAGES,
 } from './catalog';
@@ -19,6 +23,9 @@ function createDefaultProfile(): PlayerProfileData {
     xp: 0,
     unlockedPaddles: ['classic'],
     equippedPaddle: 'classic',
+    unlockedRubbers: ['h3_neo', 't05'],
+    forehandRubber: 'h3_neo',
+    backhandRubber: 't05',
     unlockedThemes: ['olympic'],
     equippedTheme: 'olympic',
     unlockedTourStage: 1,
@@ -26,6 +33,7 @@ function createDefaultProfile(): PlayerProfileData {
     unlockedAchievements: [],
     completedTutorials: [],
     tutorialPromptSeen: false,
+    skillLoadout: { ...DEFAULT_SKILL_LOADOUT },
     stats: {
       matchesPlayed: 0,
       matchesWon: 0,
@@ -35,6 +43,7 @@ function createDefaultProfile(): PlayerProfileData {
       totalTargetsHit: 0,
       arcadeHighScore: 0,
       feverSmashes: 0,
+      bestRogueStage: 0,
     },
   };
 }
@@ -67,12 +76,53 @@ export class PlayerProfileManager {
     return {
       ...this.data,
       unlockedPaddles: [...this.data.unlockedPaddles],
+      unlockedRubbers: [...(this.data.unlockedRubbers ?? ['h3_neo', 't05'])],
+      forehandRubber: this.data.forehandRubber ?? 'h3_neo',
+      backhandRubber: this.data.backhandRubber ?? 't05',
       unlockedThemes: [...this.data.unlockedThemes],
       completedTourStages: [...this.data.completedTourStages],
       unlockedAchievements: [...this.data.unlockedAchievements],
       completedTutorials: [...this.data.completedTutorials],
+      skillLoadout: { ...(this.data.skillLoadout ?? DEFAULT_SKILL_LOADOUT) },
       stats: { ...this.data.stats },
     };
+  }
+
+  getSkillLoadout(): SkillLoadout {
+    return { ...(this.data.skillLoadout ?? DEFAULT_SKILL_LOADOUT) };
+  }
+
+  setSkillLoadout(patch: Partial<SkillLoadout>): SkillLoadout {
+    const cur = this.getSkillLoadout();
+    const next: SkillLoadout = { ...cur, ...patch };
+    // Auto-swap Q and E if player picks the same tactical skill on both slots
+    if (patch.slotQ && patch.slotQ === cur.slotE) {
+      next.slotE = cur.slotQ;
+    } else if (patch.slotE && patch.slotE === cur.slotQ) {
+      next.slotQ = cur.slotE;
+    }
+    this.data.skillLoadout = next;
+    this.save();
+    return { ...next };
+  }
+
+  recordRoguelikeComplete(params: {
+    stageReached: number;
+    clearedMainRun: boolean;
+    perksCollected: number;
+  }): { coinsEarned: number; xpEarned: number; newAchievements: AchievementDef[] } {
+    const { stageReached, clearedMainRun, perksCollected } = params;
+    const prevBest = this.data.stats.bestRogueStage ?? 0;
+    if (stageReached > prevBest) {
+      this.data.stats.bestRogueStage = stageReached;
+    }
+    const newly: AchievementDef[] = [];
+    const coinsEarned = Math.max(40, stageReached * 65 + perksCollected * 12 + (clearedMainRun ? 260 : 0));
+    const xpEarned = Math.max(50, stageReached * 55 + perksCollected * 10 + (clearedMainRun ? 220 : 0));
+    this.data.coins += coinsEarned;
+    this.data.xp += xpEarned;
+    this.save();
+    return { coinsEarned, xpEarned, newAchievements: newly };
   }
 
   getLevelInfo(): { level: number; progress: number } {
@@ -99,6 +149,38 @@ export class PlayerProfileManager {
     const newAchievements = this.checkCollectorAchievement();
     this.save();
     return { ok: true, newAchievements };
+  }
+
+  buyOrEquipRubber(
+    id: RubberId,
+    side: 'fh' | 'bh',
+  ): { ok: boolean; bought?: boolean; reason?: string; newAchievements: AchievementDef[] } {
+    const rubber = RUBBER_SHEETS.find((r) => r.id === id);
+    if (!rubber) return { ok: false, reason: '未知胶皮', newAchievements: [] };
+
+    const unlocked = this.data.unlockedRubbers ?? ['h3_neo', 't05'];
+    let bought = false;
+    if (!unlocked.includes(id)) {
+      if (this.data.coins < rubber.price) {
+        return {
+          ok: false,
+          reason: `金币不足（还差 ${rubber.price - this.data.coins}）`,
+          newAchievements: [],
+        };
+      }
+      this.data.coins -= rubber.price;
+      this.data.unlockedRubbers = [...unlocked, id];
+      bought = true;
+    }
+
+    if (side === 'fh') {
+      this.data.forehandRubber = id;
+    } else {
+      this.data.backhandRubber = id;
+    }
+    const newAchievements = bought ? this.checkCollectorAchievement() : [];
+    this.save();
+    return { ok: true, bought, newAchievements };
   }
 
   buyOrEquipTheme(id: TableThemeId): { ok: boolean; reason?: string; newAchievements: AchievementDef[] } {
@@ -289,7 +371,9 @@ export class PlayerProfileManager {
   }
 
   private checkCollectorAchievement(targetList: AchievementDef[] = []): AchievementDef[] {
-    const totalItems = this.data.unlockedPaddles.length + this.data.unlockedThemes.length;
+    const extraRubbers = Math.max(0, (this.data.unlockedRubbers?.length ?? 2) - 2);
+    const totalItems =
+      this.data.unlockedPaddles.length + this.data.unlockedThemes.length + extraRubbers;
     if (totalItems >= 4) {
       this.tryUnlock('collector', targetList);
     }
@@ -318,6 +402,11 @@ export class PlayerProfileManager {
         unlockedPaddles: Array.isArray(parsed.unlockedPaddles) && parsed.unlockedPaddles.length > 0
           ? parsed.unlockedPaddles
           : fallback.unlockedPaddles,
+        unlockedRubbers: Array.isArray(parsed.unlockedRubbers) && parsed.unlockedRubbers.length > 0
+          ? parsed.unlockedRubbers
+          : ['h3_neo', 't05'],
+        forehandRubber: parsed.forehandRubber ?? 'h3_neo',
+        backhandRubber: parsed.backhandRubber ?? 't05',
         unlockedThemes: Array.isArray(parsed.unlockedThemes) && parsed.unlockedThemes.length > 0
           ? parsed.unlockedThemes
           : fallback.unlockedThemes,
@@ -331,6 +420,13 @@ export class PlayerProfileManager {
           ? parsed.completedTutorials
           : [],
         tutorialPromptSeen: Boolean(parsed.tutorialPromptSeen),
+        skillLoadout: parsed.skillLoadout
+          ? {
+              slotQ: parsed.skillLoadout.slotQ ?? DEFAULT_SKILL_LOADOUT.slotQ,
+              slotE: parsed.skillLoadout.slotE ?? DEFAULT_SKILL_LOADOUT.slotE,
+              slotUlt: parsed.skillLoadout.slotUlt ?? DEFAULT_SKILL_LOADOUT.slotUlt,
+            }
+          : { ...DEFAULT_SKILL_LOADOUT },
         stats: {
           ...fallback.stats,
           ...(parsed.stats ?? {}),

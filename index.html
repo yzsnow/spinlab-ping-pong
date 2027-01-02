@@ -6,270 +6,273 @@
       name="viewport"
       content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
     />
-    <meta name="theme-color" content="#0a1220" />
-    <meta name="description" content="SpinLab 乒乓球 · Windows 独立桌面版 3D 趣味指尖体感与鼠标爽快乒乓球游戏" />
+    <meta name="theme-color" content="#0b0d11" />
+    <meta name="description" content="SpinLab 乒乓 · 3D 竞技与指尖体感乒乓球桌面应用" />
     <link rel="icon" href="./favicon.svg" type="image/svg+xml" />
-    <title>SpinLab乒乓</title>
+    <title>SpinLab 乒乓</title>
   </head>
   <body>
     <div id="app">
       <div id="canvas-container" aria-label="3D 乒乓球赛场画布"></div>
+      <div id="bullet-time-overlay" class="bullet-time-overlay hidden" aria-hidden="true"></div>
 
       <!-- ==================== HOME LOBBY OVERLAY ==================== -->
       <section id="lobby-overlay" class="lobby-overlay" aria-label="游戏主大厅">
-        <div class="lobby-shell">
-          <header class="lobby-topbar glass-card">
-            <div class="lobby-brand">
-              <img src="./favicon.svg" alt="" class="lobby-logo" width="36" height="36" />
-              <div>
-                <div class="lobby-title-row">
-                  <span class="lobby-brand-name">SpinLab 乒乓</span>
-                  <span class="pro-badge">爽快趣味版</span>
-                </div>
-                <div class="lobby-sub">指尖体感 · 抛球发球 · 畅快爆冲</div>
+        <header class="lobby-topbar">
+          <div class="lobby-brand">
+            <img src="./favicon.svg" alt="" class="lobby-logo" width="32" height="32" />
+            <div class="lobby-brand-text">
+              <div class="lobby-title-row">
+                <span class="lobby-brand-name">SPINLAB</span>
+                <span class="brand-divider" aria-hidden="true"></span>
+                <span class="lobby-sub">TABLE TENNIS</span>
               </div>
-            </div>
-
-            <div class="lobby-profile-strip">
-              <div class="level-pill" title="生涯等级与经验">
-                <span id="lobby-level">Lv.1</span>
-                <div class="xp-bar"><div id="lobby-xp-fill" class="xp-fill"></div></div>
-              </div>
-              <button type="button" id="btn-lobby-coins" class="coin-pill" title="打开球拍与球台工坊">
-                🪙 <span id="lobby-coins">120</span>
-              </button>
-            </div>
-          </header>
-
-          <div id="lobby-welcome-toast" class="lobby-welcome-toast glass-card hidden">
-            <span>🎓 首次游玩？5 节互动教学快速上手并赢取 <strong>200 🪙</strong>！</span>
-            <div style="display:flex;gap:8px;">
-              <button type="button" id="btn-welcome-tutorial" class="chip-btn primary-chip">去教学 ▶</button>
-              <button type="button" id="btn-welcome-dismiss" class="chip-btn">稍后再说</button>
             </div>
           </div>
 
-          <main class="lobby-mode-deck" id="lobby-mode-deck" aria-label="游戏玩法选择">
-            <article class="slant-card active-card" data-card-idx="0" data-mode-key="tour" style="--card-accent:#fbbf24;">
-              <div class="slant-card-art" style="background-image:url('./art/mode-tour.jpg');"></div>
-              <div class="slant-card-scrim"></div>
-              <div class="slant-card-accent-bar"></div>
-              <div class="slant-card-inner">
-                <div class="slant-card-collapsed">
-                  <span class="mode-icon">🏆</span>
-                  <span class="slant-vertical-title">巡回赛</span>
-                </div>
-                <div class="slant-card-expanded">
-                  <div class="card-head">
-                    <span class="mode-icon">🏆</span>
-                    <span class="mode-badge gold-badge" id="lobby-tour-progress">第 1/5 站</span>
-                  </div>
-                  <h2>世界巡回赛</h2>
-                  <p id="lobby-tour-desc">挑战 5 位特色球风大师，解锁荣耀黑金赛场与大满贯金拍！</p>
-                  <div class="card-actions">
-                    <button type="button" id="btn-start-tour" class="cta-btn gold-cta">立即挑战 ▶</button>
-                    <button type="button" id="btn-choose-stage" class="ghost-btn">选关</button>
-                  </div>
-                </div>
-              </div>
-            </article>
-
-            <article class="slant-card" data-card-idx="1" data-mode-key="match" style="--card-accent:#38bdf8;">
-              <div class="slant-card-art" style="background-image:url('./art/mode-match.jpg');"></div>
-              <div class="slant-card-scrim"></div>
-              <div class="slant-card-accent-bar"></div>
-              <div class="slant-card-inner">
-                <div class="slant-card-collapsed">
-                  <span class="mode-icon">⚡</span>
-                  <span class="slant-vertical-title">快战</span>
-                </div>
-                <div class="slant-card-expanded">
-                  <div class="card-head">
-                    <span class="mode-icon">⚡</span>
-                    <span class="mode-badge">经典对决</span>
-                  </div>
-                  <h2>11 分快战</h2>
-                  <p>四档 AI 随时开打，规范抛球先跳本方台，支援花式上/下/侧旋发球！</p>
-                  <div class="card-actions">
-                    <button type="button" id="btn-start-match" class="cta-btn cyan-cta">开始对战 ▶</button>
-                  </div>
-                </div>
-              </div>
-            </article>
-
-            <article class="slant-card" data-card-idx="2" data-mode-key="versus" style="--card-accent:#fb923c;">
-              <div class="slant-card-art" style="background-image:url('./art/mode-versus.jpg');"></div>
-              <div class="slant-card-scrim"></div>
-              <div class="slant-card-accent-bar"></div>
-              <div class="slant-card-inner">
-                <div class="slant-card-collapsed">
-                  <span class="mode-icon">⚔️</span>
-                  <span class="slant-vertical-title">双人</span>
-                </div>
-                <div class="slant-card-expanded">
-                  <div class="card-head">
-                    <span class="mode-icon">⚔️</span>
-                    <span class="mode-badge">左右分屏</span>
-                  </div>
-                  <h2>本地双人</h2>
-                  <p>一人鼠标、一人体感，左右分屏面对面巅峰对决，可互换左右与 5/11 分制！</p>
-                  <div class="card-actions">
-                    <button type="button" id="btn-start-versus" class="cta-btn orange-cta">开战设置 ▶</button>
-                  </div>
-                </div>
-              </div>
-            </article>
-
-            <article class="slant-card" data-card-idx="3" data-mode-key="arcade" style="--card-accent:#f59e0b;">
-              <div class="slant-card-art" style="background-image:url('./art/mode-arcade.jpg');"></div>
-              <div class="slant-card-scrim"></div>
-              <div class="slant-card-accent-bar"></div>
-              <div class="slant-card-inner">
-                <div class="slant-card-collapsed">
-                  <span class="mode-icon">🎯</span>
-                  <span class="slant-vertical-title">靶心</span>
-                </div>
-                <div class="slant-card-expanded">
-                  <div class="card-head">
-                    <span class="mode-icon">🎯</span>
-                    <span class="mode-badge" id="lobby-arcade-best">最高 0</span>
-                  </div>
-                  <h2>街机靶心</h2>
-                  <p>60 秒限时轰碎移动靶、金色红心与旋转暴击门，冲击 x5 FEVER 连击！</p>
-                  <div class="card-actions">
-                    <button type="button" id="btn-start-arcade" class="cta-btn orange-cta">限时开打 ▶</button>
-                  </div>
-                </div>
-              </div>
-            </article>
-
-            <article class="slant-card" data-card-idx="4" data-mode-key="practice" style="--card-accent:#c084fc;">
-              <div class="slant-card-art" style="background-image:url('./art/mode-practice.jpg');"></div>
-              <div class="slant-card-scrim"></div>
-              <div class="slant-card-accent-bar"></div>
-              <div class="slant-card-inner">
-                <div class="slant-card-collapsed">
-                  <span class="mode-icon">🤖</span>
-                  <span class="slant-vertical-title">训练</span>
-                </div>
-                <div class="slant-card-expanded">
-                  <div class="card-head">
-                    <span class="mode-icon">🤖</span>
-                    <span class="mode-badge">旋转实验室</span>
-                  </div>
-                  <h2>发球机训练</h2>
-                  <p>自由设定上旋/下旋/侧旋、球速与落点分布，附带实时转速与落点雷达。</p>
-                  <div class="card-actions">
-                    <button type="button" id="btn-start-practice" class="cta-btn">进入训练 ▶</button>
-                  </div>
-                </div>
-              </div>
-            </article>
-
-            <article class="slant-card" data-card-idx="5" data-mode-key="tutorial" style="--card-accent:#34d399;">
-              <div class="slant-card-art" style="background-image:url('./art/mode-tutorial.jpg');"></div>
-              <div class="slant-card-scrim"></div>
-              <div class="slant-card-accent-bar"></div>
-              <div class="slant-card-inner">
-                <div class="slant-card-collapsed">
-                  <span class="mode-icon">🎓</span>
-                  <span class="slant-vertical-title">教学</span>
-                </div>
-                <div class="slant-card-expanded">
-                  <div class="card-head">
-                    <span class="mode-icon">🎓</span>
-                    <span class="mode-badge" id="lobby-tutorial-progress">0/5 课</span>
-                  </div>
-                  <h2>互动教学</h2>
-                  <p>5 节短课掌握抛球发球、花式旋转、真实吃旋转应对与体感校准，共奖 200 🪙！</p>
-                  <div class="card-actions">
-                    <button type="button" id="btn-start-tutorial" class="cta-btn cyan-cta">开始学习 ▶</button>
-                  </div>
-                </div>
-              </div>
-            </article>
-          </main>
-
-          <footer class="lobby-footer glass-card">
-            <div class="lobby-nav-btns">
-              <button type="button" id="btn-open-armory" class="nav-pill-btn">🏓 球拍与球台工坊</button>
-              <button type="button" id="btn-open-profile" class="nav-pill-btn">🎖️ 生涯与成就</button>
-              <button type="button" id="btn-open-guide" class="nav-pill-btn">🎮 玩法指南</button>
-              <button type="button" id="btn-lobby-settings" class="nav-pill-btn">⚙️ 设置</button>
-              <button type="button" id="btn-lobby-update" class="nav-pill-btn">🔄 更新 (v1.1.1)</button>
-              <button type="button" id="btn-lobby-quit" class="nav-pill-btn quit-pill-btn">🚪 退出游戏</button>
+          <div class="lobby-top-actions">
+            <div class="level-chip" title="生涯等级与经验">
+              <span id="lobby-level">Lv.1</span>
+              <div class="xp-track"><div id="lobby-xp-fill" class="xp-fill"></div></div>
             </div>
-            <div class="lobby-meta-row">
-              <button type="button" id="btn-lobby-control" class="control-indicator-btn">
-                操控：🖱️ 鼠标爽快操控（点击切换指尖体感）
+
+            <button type="button" id="btn-lobby-coins" class="cr-chip" title="打开器材工坊">
+              <span class="cr-tag">CR</span>
+              <span id="lobby-coins">120</span>
+            </button>
+
+            <button type="button" id="btn-lobby-control" class="top-control-btn" title="切换操控方式">
+              操控：鼠标
+            </button>
+
+            <div class="top-icon-group">
+              <button type="button" id="btn-lobby-settings" class="icon-btn" title="系统设置" aria-label="系统设置">
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <circle cx="12" cy="12" r="3" />
+                  <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+                </svg>
               </button>
-              <div class="lobby-links-group">
-                <a
-                  href="https://github.com/yzsnow/spinlab-ping-pong"
-                  target="_blank"
-                  rel="noopener"
-                  data-external-github
-                  class="privacy-link github-link"
-                >
-                  GitHub 仓库 · <span class="app-version-text">v1.1.1</span>
-                </a>
-                <span class="link-sep" aria-hidden="true">·</span>
-                <a href="./privacy-policy.html" target="_blank" rel="noopener" class="privacy-link">
-                  隐私政策
-                </a>
+              <button type="button" id="btn-lobby-update" class="update-text-btn" title="检查更新">
+                更新 · v1.2.0
+              </button>
+              <button type="button" id="btn-lobby-quit" class="icon-btn quit-icon-btn" title="退出游戏" aria-label="退出游戏">
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
+                  <polyline points="16 17 21 12 16 7" />
+                  <line x1="21" y1="12" x2="9" y2="12" />
+                </svg>
+              </button>
+            </div>
+          </div>
+        </header>
+
+        <div id="lobby-welcome-toast" class="lobby-welcome-toast hidden">
+          <span>新手引导：完成 5 节互动教学可领 <strong>200 CR</strong></span>
+          <div class="toast-actions">
+            <button type="button" id="btn-welcome-tutorial" class="btn btn-primary btn-sm">开始教学</button>
+            <button type="button" id="btn-welcome-dismiss" class="btn btn-ghost btn-sm">忽略</button>
+          </div>
+        </div>
+
+        <div class="lobby-stage">
+          <!-- Left: Two-level Navigation Rail -->
+          <aside class="lobby-rail" aria-label="玩法与菜单导航">
+            <div class="lobby-cat-section">
+              <div id="lobby-cat-tabs" class="segmented-tabs" role="tablist" aria-label="玩法分类">
+                <button type="button" class="seg-tab active" data-lobby-cat="compete" role="tab" aria-selected="true">竞技对战</button>
+                <button type="button" class="seg-tab" data-lobby-cat="challenge" role="tab" aria-selected="false">挑战训练</button>
+              </div>
+
+              <div id="lobby-mode-list" class="lobby-mode-list" aria-label="玩法列表">
+                <!-- Compete -->
+                <button type="button" class="lobby-mode-row active" data-mode-key="tour" data-cat="compete">
+                  <span class="row-num">01</span>
+                  <span class="row-title">世界巡回赛</span>
+                  <span class="row-meta" id="lobby-tour-progress">1/5 站</span>
+                </button>
+                <button type="button" class="lobby-mode-row" data-mode-key="match" data-cat="compete">
+                  <span class="row-num">02</span>
+                  <span class="row-title">11 分快战</span>
+                  <span class="row-meta">BO1 / 3 / 5</span>
+                </button>
+                <button type="button" class="lobby-mode-row" data-mode-key="versus" data-cat="compete">
+                  <span class="row-num">03</span>
+                  <span class="row-title">本地双人</span>
+                  <span class="row-meta">左右分屏</span>
+                </button>
+
+                <!-- Challenge -->
+                <button type="button" class="lobby-mode-row hidden" data-mode-key="roguelike" data-cat="challenge">
+                  <span class="row-num">01</span>
+                  <span class="row-title">狂想闯关</span>
+                  <span class="row-meta" id="lobby-rogue-best">最高 0 关</span>
+                </button>
+                <button type="button" class="lobby-mode-row hidden" data-mode-key="arcade" data-cat="challenge">
+                  <span class="row-num">02</span>
+                  <span class="row-title">街机靶心</span>
+                  <span class="row-meta" id="lobby-arcade-best">最高 0</span>
+                </button>
+                <button type="button" class="lobby-mode-row hidden" data-mode-key="practice" data-cat="challenge">
+                  <span class="row-num">03</span>
+                  <span class="row-title">发球机训练</span>
+                  <span class="row-meta">旋转实验</span>
+                </button>
+                <button type="button" class="lobby-mode-row hidden" data-mode-key="tutorial" data-cat="challenge">
+                  <span class="row-num">04</span>
+                  <span class="row-title">互动教学</span>
+                  <span class="row-meta" id="lobby-tutorial-progress">0/5 课</span>
+                </button>
               </div>
             </div>
-          </footer>
+
+            <div class="lobby-util-section">
+              <div class="rail-section-label">备战与档案</div>
+              <div class="lobby-util-grid">
+                <button type="button" id="btn-open-armory" class="util-tile util-tile-accent">
+                  <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <circle cx="11" cy="11" r="6" />
+                    <path d="M15.5 15.5L20 20" />
+                    <path d="M8 14l6-6" />
+                  </svg>
+                  <span>器材工坊</span>
+                </button>
+                <button type="button" id="btn-open-loadout" class="util-tile">
+                  <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" />
+                  </svg>
+                  <span>战技组搭</span>
+                </button>
+                <button type="button" id="btn-open-profile" class="util-tile">
+                  <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <circle cx="12" cy="8" r="5" />
+                    <path d="M8.5 13.5L7 21l5-2.5L17 21l-1.5-7.5" />
+                  </svg>
+                  <span>生涯成就</span>
+                </button>
+                <button type="button" id="btn-open-guide" class="util-tile">
+                  <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20" />
+                    <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z" />
+                  </svg>
+                  <span>操作指南</span>
+                </button>
+              </div>
+            </div>
+          </aside>
+
+          <!-- Right-bottom: Active Mode Spotlight -->
+          <main id="lobby-spotlight" class="lobby-spotlight" aria-live="polite">
+            <div class="spotlight-media">
+              <div id="spotlight-art" class="spotlight-art" style="background-image:url('./art/mode-tour.jpg');"></div>
+              <div class="spotlight-media-scrim"></div>
+              <span id="spotlight-index" class="spotlight-index">01 / TOUR</span>
+            </div>
+            <div class="spotlight-body">
+              <div class="spotlight-head">
+                <h1 id="spotlight-title">世界巡回赛</h1>
+                <span id="spotlight-badge" class="status-tag tag-gold">第 1/5 站</span>
+              </div>
+              <p id="spotlight-desc">五位风格大师递进挑战，赢取积分与黑金赛场。</p>
+              <div class="spotlight-actions">
+                <button type="button" id="btn-spotlight-start" class="btn btn-primary">进入赛场</button>
+                <button type="button" id="btn-spotlight-secondary" class="btn btn-secondary">选关</button>
+              </div>
+            </div>
+          </main>
         </div>
+
+        <footer class="lobby-meta-footer">
+          <div class="meta-hint">
+            <span><kbd>↑↓</kbd> 切换模式</span>
+            <span><kbd>←→</kbd> 切换分类</span>
+            <span><kbd>Enter</kbd> 开始</span>
+          </div>
+          <div class="lobby-links-group">
+            <a
+              href="https://github.com/yzsnow/spinlab-ping-pong"
+              target="_blank"
+              rel="noopener"
+              data-external-github
+              class="meta-link"
+            >GitHub · <span class="app-version-text">v1.2.0</span></a>
+            <span class="link-sep" aria-hidden="true">/</span>
+            <a href="./privacy-policy.html" target="_blank" rel="noopener" class="meta-link">隐私政策</a>
+          </div>
+        </footer>
       </section>
 
       <!-- ==================== IN-GAME HUD ==================== -->
       <div id="ingame-hud" class="ingame-hud hidden">
-        <!-- Top-left: Home, Mode switcher & quick controls -->
-        <header class="hud-top-left glass-pill">
-          <button type="button" id="btn-back-lobby" class="chip-btn" title="返回主大厅">
-            🏠 大厅
-          </button>
-          <nav class="mode-tabs" aria-label="游戏模式切换">
-            <button type="button" class="mode-btn" data-mode="tour">巡回赛</button>
-            <button type="button" class="mode-btn active" data-mode="match">11分</button>
-            <button type="button" class="mode-btn" data-mode="versus">双人</button>
-            <button type="button" class="mode-btn" data-mode="arcade">靶心</button>
-            <button type="button" class="mode-btn" data-mode="practice">发球机</button>
-            <button type="button" class="mode-btn" data-mode="tutorial">教学</button>
-          </nav>
-          <div class="divider" aria-hidden="true"></div>
-          <button type="button" id="btn-toggle-control" class="chip-btn" title="切换操控方式（鼠标 / 指尖体感）">
-            🖱️ 鼠标
-          </button>
-          <button type="button" id="btn-toggle-view" class="chip-btn" title="切换对局视角（快捷键 V）">
-            🎥 标准后视
-          </button>
-          <button type="button" id="btn-open-settings" class="chip-btn" title="设置与辅助开关" aria-label="设置与辅助开关">
-            ⚙️
-          </button>
+        <!-- Top-left: Lobby, grouped mode dropdown & quick toggles -->
+        <header class="hud-top-left surface-bar">
+          <button type="button" id="btn-back-lobby" class="hud-chip" title="返回主大厅">大厅</button>
+
+          <div class="mode-menu-anchor">
+            <button
+              type="button"
+              id="btn-mode-menu"
+              class="hud-chip hud-chip-menu"
+              aria-haspopup="menu"
+              aria-expanded="false"
+            >
+              <span id="mode-menu-label">11 分快战</span>
+              <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                <polyline points="4 6 8 10 12 6" />
+              </svg>
+            </button>
+
+            <div id="hud-mode-dropdown" class="hud-mode-dropdown hidden" role="menu" aria-label="切换游戏模式">
+              <div class="dropdown-group-label">竞技对战</div>
+              <button type="button" class="mode-btn" data-mode="tour" role="menuitem">世界巡回赛</button>
+              <button type="button" class="mode-btn active" data-mode="match" role="menuitem">11 分快战</button>
+              <button type="button" class="mode-btn" data-mode="versus" role="menuitem">本地双人</button>
+              <div class="dropdown-sep" role="separator"></div>
+              <div class="dropdown-group-label">挑战训练</div>
+              <button type="button" class="mode-btn" data-mode="roguelike" role="menuitem">狂想闯关</button>
+              <button type="button" class="mode-btn" data-mode="arcade" role="menuitem">街机靶心</button>
+              <button type="button" class="mode-btn" data-mode="practice" role="menuitem">发球机训练</button>
+              <button type="button" class="mode-btn" data-mode="tutorial" role="menuitem">互动教学</button>
+            </div>
+          </div>
+
+          <span class="bar-sep" aria-hidden="true"></span>
+          <button type="button" id="btn-toggle-control" class="hud-chip" title="切换操控方式">鼠标</button>
+          <button type="button" id="btn-toggle-view" class="hud-chip" title="切换视角 (V)">标准后视</button>
+          <button type="button" id="btn-open-settings" class="hud-chip" title="系统设置">设置</button>
         </header>
 
-        <!-- Top-center: Scoreboard / Arcade Timer / Practice Stats -->
-        <section id="scoreboard" class="hud-top-center glass-pill" aria-live="polite">
+        <!-- Top-center: Broadcast Scoreboard -->
+        <section id="scoreboard" class="hud-top-center surface-bar" aria-live="polite">
           <div id="board-match" class="board-view">
             <div class="score-side">
               <span class="serve-dot" id="dot-player-serve" aria-label="玩家发球"></span>
               <span class="side-label">你</span>
+              <span class="games-badge hidden" id="games-player" title="已胜局数">0</span>
               <span class="score-num" id="score-player">0</span>
             </div>
             <div class="score-mid">
               <span class="score-tag" id="match-tag">11分制</span>
+              <span class="games-history-chip hidden" id="games-history-chip"></span>
               <select id="quick-ai-diff" class="mini-select" aria-label="AI 难度">
                 <option value="rookie">新手</option>
                 <option value="club" selected>进阶</option>
                 <option value="pro">专业</option>
-                <option value="legend">大满贯</option>
+                <option value="legend">大师</option>
               </select>
               <span id="tour-stage-chip" class="tour-stage-chip hidden">第1站</span>
+              <div id="ai-posture-wrap" class="ai-posture-wrap hidden" title="调动或搓短削减对手重心，破防后可暴扣机会球">
+                <div class="ai-posture-head">
+                  <span id="ai-weakness-chip" class="ai-weakness-chip">弱点 · 变线</span>
+                  <span id="ai-posture-val" class="ai-posture-val">100</span>
+                </div>
+                <div class="ai-posture-track">
+                  <div id="ai-posture-fill" class="ai-posture-fill"></div>
+                </div>
+              </div>
             </div>
             <div class="score-side">
               <span class="score-num" id="score-ai">0</span>
+              <span class="games-badge hidden" id="games-ai" title="对手局数">0</span>
               <span class="side-label" id="label-opponent">AI</span>
               <span class="serve-dot" id="dot-ai-serve" aria-label="对手发球"></span>
             </div>
@@ -307,61 +310,72 @@
               <span class="stat-label">均速</span>
               <span class="stat-val" id="practice-avg">0</span>
             </div>
-            <button type="button" id="btn-practice-fire" class="chip-btn primary-chip">发一球</button>
+            <button type="button" id="btn-practice-fire" class="btn btn-primary btn-xs">发一球</button>
           </div>
         </section>
 
-        <!-- Top-right: Pause & Restart buttons -->
+        <!-- Top-right: Pause & Restart -->
         <div class="hud-top-right">
-          <button type="button" id="btn-pause" class="glass-pill icon-action-btn" title="暂停游戏">
-            ⏸ 暂停
-          </button>
-          <button type="button" id="btn-restart" class="glass-pill icon-action-btn" title="重新开始" aria-label="重新开始">
-            ↻
+          <button type="button" id="btn-pause" class="surface-bar hud-action-btn" title="暂停 (P/Esc)">暂停</button>
+          <button type="button" id="btn-restart" class="surface-bar hud-action-btn" title="重新开始" aria-label="重新开始">
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polyline points="23 4 23 10 17 10" />
+              <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10" />
+            </svg>
           </button>
         </div>
 
-        <!-- Split-screen overlays for Local 2P Versus mode -->
+        <!-- Split-screen overlays -->
         <div id="split-divider" class="split-divider hidden" aria-hidden="true"></div>
         <div id="split-badge-left" class="split-player-badge left hidden">P1 · 鼠标</div>
         <div id="split-badge-right" class="split-player-badge right hidden">P2 · 体感</div>
-        <div id="versus-fever-p1" class="versus-fever-bar left glass-card hidden">
+        <div id="versus-fever-p1" class="versus-fever-bar left surface-panel hidden">
           <div class="fever-head"><span>P1 爆冲</span><span id="v-p1-pct">0%</span></div>
           <div class="fever-track"><div id="v-p1-fill" class="fever-fill"></div></div>
         </div>
-        <div id="versus-fever-p2" class="versus-fever-bar right glass-card hidden">
+        <div id="versus-fever-p2" class="versus-fever-bar right surface-panel hidden">
           <div class="fever-head"><span>P2 爆冲</span><span id="v-p2-pct">0%</span></div>
           <div class="fever-track"><div id="v-p2-fill" class="fever-fill"></div></div>
         </div>
 
-        <!-- Tutorial Lesson Objective Banner -->
-        <aside id="tutorial-banner" class="tutorial-banner glass-card hidden" aria-live="polite">
+        <!-- Tutorial Objective Banner -->
+        <aside id="tutorial-banner" class="tutorial-banner surface-panel hidden" aria-live="polite">
           <div class="tutorial-top-row">
             <strong id="tut-title">第 1 课 · 移动与击球</strong>
             <div class="tutorial-lesson-pills" id="tut-lesson-pills"></div>
           </div>
-          <div id="tut-hint" class="tutorial-hint">移动鼠标控制球拍，轻松击回 5 球</div>
+          <div id="tut-hint" class="tutorial-hint">移动鼠标控制球拍，击回 5 球</div>
           <div class="tutorial-actions">
             <div class="tutorial-prog-track"><div id="tut-prog-fill" class="tutorial-prog-fill"></div></div>
-            <span id="tut-prog-text" style="font-size:12px;font-weight:800;">0/5</span>
-            <button type="button" id="btn-tut-skip-cam" class="chip-btn hidden">无摄像头体验完成</button>
-            <button type="button" id="btn-tut-next" class="chip-btn primary-chip hidden">下一课 ▶</button>
+            <span id="tut-prog-text" class="tut-prog-text">0/5</span>
+            <button type="button" id="btn-tut-skip-cam" class="btn btn-secondary btn-xs hidden">跳过摄像头</button>
+            <button type="button" id="btn-tut-next" class="btn btn-primary btn-xs hidden">下一课</button>
           </div>
         </aside>
 
-        <!-- Slow-Mo Highlight Replay Banner -->
+        <!-- Slow-Mo Replay Banner -->
         <button type="button" id="replay-banner" class="replay-banner hidden">
-          🎬 精彩慢放 0.4× · 点击 / 空格 跳过
+          慢放回放 0.4× · 点击或空格跳过
         </button>
+
+        <!-- Roguelike Status Strip -->
+        <aside id="rogue-hud-strip" class="rogue-hud-strip surface-panel hidden" aria-live="polite">
+          <div class="rogue-top-row">
+            <strong id="rogue-stage-label">狂想 1/5 关</strong>
+            <span id="rogue-hearts" class="rogue-hearts">生命 2/2</span>
+            <span id="rogue-buffs-label" class="rogue-buffs-label"></span>
+          </div>
+          <div id="rogue-perks-row" class="rogue-perks-row"></div>
+        </aside>
 
         <!-- Serve prompt -->
         <div id="serve-prompt-wrap" class="serve-prompt-wrap hidden">
           <button type="button" id="btn-serve-prompt" class="serve-prompt-pill"></button>
-          <div id="control-tip" class="mouse-tip">手指按住屏幕滑动控拍 · 上划拉弧圈 · 下切削球</div>
+          <div id="control-tip" class="mouse-tip">左键重炮 · 右键/S 搓短 · Q/E 战术 · Space 必杀 · R 倒板</div>
         </div>
 
-        <!-- Bottom-left: Telemetry, Fever Energy Bar & Mini Table Radar -->
-        <aside class="hud-bottom-left glass-card" aria-label="击球物理遥测与必杀能量">
+        <!-- Bottom-left: Telemetry, Energy, Equipment & Radar -->
+        <aside class="hud-bottom-left surface-panel" aria-label="击球遥测与战术技能">
           <div class="telemetry-row">
             <div class="tele-metric">
               <span class="tele-label">球速</span>
@@ -374,20 +388,48 @@
               <span class="tele-label">转速</span>
               <div class="tele-value">
                 <span id="tele-spin">0</span>
-                <span class="tele-unit">rev/s</span>
+                <span class="tele-unit">r/s</span>
               </div>
             </div>
           </div>
-          <div class="spin-pill flat" id="tele-spin-pill">● 平击</div>
+          <div class="spin-pill flat" id="tele-spin-pill">平击</div>
 
-          <div class="fever-box" title="连续回球与旋转蓄力，满格触发烈焰爆冲！">
+          <div class="fever-box">
             <div class="fever-head">
-              <span id="fever-label">🔥 爆冲能量</span>
+              <span id="fever-label">战术能量</span>
               <span id="fever-pct">0%</span>
             </div>
             <div class="fever-track">
               <div id="fever-fill" class="fever-fill"></div>
             </div>
+          </div>
+
+          <div class="paddle-chip-row">
+            <div id="paddle-archetype-chip" class="paddle-archetype-chip">科贝尔 · 纯木弧圈</div>
+            <button type="button" id="btn-hud-loadout" class="mini-loadout-btn" title="配招">配招</button>
+          </div>
+          <button type="button" id="btn-hud-twiddle" class="rubber-status-bar" title="按 R 倒板互换正反手胶皮">
+            <span class="rb-side"><em class="rb-tag fh-tag">FH</em><span id="hud-fh-rubber">H3-NEO</span></span>
+            <span class="rb-twiddle-key">R</span>
+            <span class="rb-side"><em class="rb-tag bh-tag">BH</em><span id="hud-bh-rubber">T05</span></span>
+          </button>
+
+          <div id="skill-bar" class="skill-bar" aria-label="主动战术技能">
+            <button type="button" id="btn-skill-trick" class="skill-pill" title="Q 键战术技能">
+              <span class="skill-key">Q</span>
+              <span class="skill-name" id="skill-q-name">晃点</span>
+              <span class="skill-cost" id="skill-q-cost">35</span>
+            </button>
+            <button type="button" id="btn-skill-bullet" class="skill-pill" title="E 键战术技能">
+              <span class="skill-key">E</span>
+              <span class="skill-name" id="skill-e-name">心流</span>
+              <span class="skill-cost" id="skill-e-cost">40</span>
+            </button>
+            <button type="button" id="btn-skill-ult" class="skill-pill skill-ult" title="Space 终极必杀">
+              <span class="skill-key">␣</span>
+              <span class="skill-name" id="skill-ult-name">必杀</span>
+              <span class="skill-cost">100</span>
+            </button>
           </div>
 
           <svg
@@ -397,80 +439,80 @@
             role="img"
             aria-label="桌面落点雷达图"
           >
-            <rect x="6" y="6" width="88" height="148" rx="4" fill="#0f3d75" stroke="#e2e8f0" stroke-width="2" />
-            <line x1="50" y1="6" x2="50" y2="154" stroke="rgba(255,255,255,0.65)" stroke-width="1" />
-            <line x1="2" y1="80" x2="98" y2="80" stroke="#f8fafc" stroke-width="2.5" />
+            <rect x="6" y="6" width="88" height="148" rx="4" fill="#132b4d" stroke="rgba(255,255,255,0.55)" stroke-width="1.5" />
+            <line x1="50" y1="6" x2="50" y2="154" stroke="rgba(255,255,255,0.35)" stroke-width="1" />
+            <line x1="2" y1="80" x2="98" y2="80" stroke="rgba(255,255,255,0.85)" stroke-width="2" />
             <g id="radar-dots"></g>
           </svg>
         </aside>
 
-        <!-- Right side drawer: Practice Robot Controls -->
-        <aside id="practice-drawer" class="practice-drawer glass-card hidden" aria-label="发球机参数面板">
+        <!-- Right side drawer: Practice Robot -->
+        <aside id="practice-drawer" class="practice-drawer surface-panel hidden" aria-label="发球机参数">
           <div class="drawer-head">
-            <h2>发球机设置</h2>
-            <button type="button" id="btn-practice-pause" class="chip-btn">暂停</button>
+            <h2>发球机</h2>
+            <button type="button" id="btn-practice-pause" class="btn btn-secondary btn-xs">暂停</button>
           </div>
           <div class="preset-grid" id="practice-presets">
             <button type="button" class="preset-btn" data-preset="flat">平击</button>
-            <button type="button" class="preset-btn active" data-preset="topspin">强上旋</button>
-            <button type="button" class="preset-btn" data-preset="backspin">强下旋</button>
-            <button type="button" class="preset-btn" data-preset="leftspin">左侧旋</button>
-            <button type="button" class="preset-btn" data-preset="rightspin">右侧旋</button>
+            <button type="button" class="preset-btn active" data-preset="topspin">上旋</button>
+            <button type="button" class="preset-btn" data-preset="backspin">下旋</button>
+            <button type="button" class="preset-btn" data-preset="leftspin">左侧</button>
+            <button type="button" class="preset-btn" data-preset="rightspin">右侧</button>
             <button type="button" class="preset-btn" data-preset="mixed">混合</button>
           </div>
           <label class="slider-field">
-            <span>出球速度 <strong id="lbl-p-speed">38 km/h</strong></span>
+            <span>球速 <strong id="lbl-p-speed">38 km/h</strong></span>
             <input type="range" id="range-p-speed" min="25" max="95" step="1" value="38" />
           </label>
           <label class="slider-field">
-            <span>旋转强度 <strong id="lbl-p-spin">28 rev/s</strong></span>
+            <span>旋转 <strong id="lbl-p-spin">28 rev/s</strong></span>
             <input type="range" id="range-p-spin" min="0" max="80" step="2" value="28" />
           </label>
           <label class="slider-field">
-            <span>出球间隔 <strong id="lbl-p-interval">2.3 s</strong></span>
+            <span>间隔 <strong id="lbl-p-interval">2.3 s</strong></span>
             <input type="range" id="range-p-interval" min="1.1" max="3.5" step="0.1" value="2.3" />
           </label>
           <label class="slider-field">
-            <span>落点分布</span>
+            <span>落点</span>
             <select id="select-p-placement" class="panel-select">
-              <option value="center">定点中路</option>
+              <option value="center">中路定点</option>
               <option value="alternating" selected>左右交替</option>
               <option value="random">随机落点</option>
             </select>
           </label>
         </aside>
 
-        <!-- Bottom-right: Webcam / Sensor PiP preview -->
-        <aside id="webcam-pip" class="webcam-pip glass-card" aria-label="体感状态预览">
+        <!-- Bottom-right: Webcam PiP -->
+        <aside id="webcam-pip" class="webcam-pip surface-panel" aria-label="体感预览">
           <div class="pip-header">
             <span class="status-dot" id="tracking-dot"></span>
             <span id="tracking-label" class="pip-status-text">未启动</span>
-            <button type="button" id="btn-pip-collapse" class="pip-icon-btn" title="折叠/展开预览" aria-label="折叠或展开预览">−</button>
+            <button type="button" id="btn-pip-collapse" class="pip-icon-btn" title="折叠或展开" aria-label="折叠或展开">−</button>
           </div>
           <div id="pip-body" class="pip-body">
             <canvas id="pip-canvas" width="240" height="180"></canvas>
             <div id="pip-alt-overlay" class="pip-mouse-overlay hidden">
-              <span id="pip-alt-title">🖱️ 鼠标爽快操控</span>
-              <small id="pip-alt-sub">点顶部按钮可随时切换指尖体感</small>
+              <span id="pip-alt-title">鼠标操控</span>
+              <small id="pip-alt-sub">顶部可切换指尖体感</small>
             </div>
-            <button type="button" id="btn-quick-cal" class="pip-cal-btn">🎯 校准</button>
+            <button type="button" id="btn-quick-cal" class="pip-cal-btn">校准</button>
           </div>
         </aside>
       </div>
 
-      <!-- Online Update Banner (shown when new GitHub Release is detected) -->
-      <aside id="update-banner" class="update-banner glass-card hidden" aria-live="polite">
+      <!-- Update Banner -->
+      <aside id="update-banner" class="update-banner surface-panel hidden" aria-live="polite">
         <div class="update-banner-body">
           <strong id="update-banner-title">发现新版本</strong>
-          <small id="update-banner-sub">来自 GitHub Releases</small>
+          <small id="update-banner-sub">GitHub Releases</small>
         </div>
         <div class="update-banner-actions">
-          <button type="button" id="btn-banner-update" class="chip-btn primary-chip">⬇ 下载更新</button>
-          <button type="button" id="btn-banner-close" class="pip-icon-btn" aria-label="稍后提醒">✕</button>
+          <button type="button" id="btn-banner-update" class="btn btn-primary btn-xs">下载更新</button>
+          <button type="button" id="btn-banner-close" class="pip-icon-btn" aria-label="关闭">✕</button>
         </div>
       </aside>
 
-      <!-- Shared dynamic callout & calibration overlay (visible above HUD) -->
+      <!-- Callout & Calibration -->
       <div id="callout-layer" class="callout-layer" aria-live="polite">
         <div id="callout-box" class="callout-box hidden">
           <div id="callout-main" class="callout-main"></div>
@@ -479,322 +521,571 @@
       </div>
 
       <div id="calibration-overlay" class="calibration-overlay hidden" aria-live="assertive">
-        <div class="cal-ring">
-          <span id="cal-num">3</span>
-        </div>
-        <div class="cal-text">伸出食指自然对准画面中央</div>
+        <div class="cal-ring"><span id="cal-num">3</span></div>
+        <div class="cal-text">伸出食指对准画面中央</div>
       </div>
 
       <!-- ==================== NATIVE <dialog> MODALS ==================== -->
 
-      <!-- 1. Settings Modal -->
+      <!-- 1. Settings Modal (Two-Level Sidebar Architecture) -->
       <dialog id="settings-dialog" closedby="any" aria-labelledby="settings-title">
-        <form method="dialog" class="modal-shell">
-          <div class="settings-header">
-            <h1 id="settings-title">⚙️ 操控与游戏设置</h1>
+        <form method="dialog" class="modal-shell modal-split">
+          <header class="modal-header">
+            <h1 id="settings-title">系统设置</h1>
             <button type="submit" value="close" class="icon-close-btn" aria-label="关闭设置" autofocus>✕</button>
-          </div>
+          </header>
 
-          <div class="settings-grid">
-            <div class="setting-item">
-              <label for="opt-control-mode">操控方式</label>
-              <select id="opt-control-mode" class="panel-select">
-                <option value="mouse">🖱️ 鼠标爽快操控（默认推荐）</option>
-                <option value="camera">☝️ 摄像头 AI 指尖体感</option>
-              </select>
-            </div>
+          <div class="settings-split">
+            <nav class="settings-sidebar" role="tablist" aria-orientation="vertical" aria-label="设置分类">
+              <button type="button" class="side-nav-btn active" id="stab-control" data-settings-tab="control" role="tab" aria-selected="true">操控与视角</button>
+              <button type="button" class="side-nav-btn" id="stab-match" data-settings-tab="match" role="tab" aria-selected="false">对局与手感</button>
+              <button type="button" class="side-nav-btn" id="stab-assist" data-settings-tab="assist" role="tab" aria-selected="false">赛场辅助</button>
+              <button type="button" class="side-nav-btn" id="stab-av" data-settings-tab="av" role="tab" aria-selected="false">画面与声音</button>
+              <button type="button" class="side-nav-btn" id="stab-about" data-settings-tab="about" role="tab" aria-selected="false">关于与更新</button>
+            </nav>
 
-            <div class="setting-item">
-              <label for="opt-camera-view">对局视角（快捷键 V 随时切换）</label>
-              <select id="opt-camera-view" class="panel-select">
-                <option value="standard">🎥 标准后视（经典均衡）</option>
-                <option value="low">🔥 低机位沉浸（临场感最强）</option>
-                <option value="high">🦅 高空俯视（落点最清晰）</option>
-                <option value="broadcast">📺 侧斜转播（电视转播视角）</option>
-              </select>
-            </div>
-
-            <div class="setting-item">
-              <label for="opt-handedness">持拍手偏好</label>
-              <select id="opt-handedness" class="panel-select">
-                <option value="right">右手持拍</option>
-                <option value="left">左手持拍</option>
-              </select>
-            </div>
-
-            <div class="setting-item">
-              <label for="opt-assist">手感模式</label>
-              <select id="opt-assist" class="panel-select">
-                <option value="casual">轻松爽玩（超大甜区 · 稳稳连拍）</option>
-                <option value="standard">竞技畅爽（极限爆冲带小概率擦网/出界刺激感）</option>
-              </select>
-            </div>
-
-            <div class="setting-item">
-              <label for="opt-graphics-quality">画质档位</label>
-              <select id="opt-graphics-quality" class="panel-select">
-                <option value="auto">自动（高起步，低帧率自动降档）</option>
-                <option value="high">高画质（2K 阴影 + 完整观众席）</option>
-                <option value="medium">中画质（均衡阴影与流畅度）</option>
-                <option value="low">低画质（关闭阴影与观众席，最流畅）</option>
-              </select>
-            </div>
-
-            <div class="setting-item">
-              <label for="opt-fps-limit">帧率上限</label>
-              <select id="opt-fps-limit" class="panel-select">
-                <option value="0">不限帧率</option>
-                <option value="120">120 FPS</option>
-                <option value="60">60 FPS</option>
-                <option value="30">30 FPS</option>
-              </select>
-            </div>
-
-            <div class="setting-item">
-              <label for="opt-sensitivity">移动灵敏度 <strong id="lbl-sensitivity">1.00×</strong></label>
-              <input type="range" id="opt-sensitivity" min="0.6" max="1.6" step="0.05" value="1.0" />
-            </div>
-
-            <div class="setting-item">
-              <label for="opt-opacity">球拍透明度 <strong id="lbl-opacity">72%</strong></label>
-              <input type="range" id="opt-opacity" min="0.35" max="1.0" step="0.01" value="0.72" />
-            </div>
-
-            <div class="setting-item setting-item-wide">
-              <label for="opt-volume">主音量 <strong id="lbl-volume">75%</strong></label>
-              <input type="range" id="opt-volume" min="0" max="1" step="0.05" value="0.75" />
-            </div>
-          </div>
-
-          <div class="settings-toggles-grid">
-            <label class="toggle-item">
-              <input type="checkbox" id="opt-fever" checked />
-              <span>启用「烈焰爆冲」必杀能量与火焰拖尾</span>
-            </label>
-
-            <label class="toggle-item">
-              <input type="checkbox" id="opt-realistic-spin" />
-              <span>物理：启用真实旋转仿真（拐弯 / 变向 / 吃旋转）</span>
-            </label>
-
-            <label class="toggle-item">
-              <input type="checkbox" id="opt-landing-hint" checked />
-              <span>辅助：显示桌面落点光环</span>
-            </label>
-
-            <label class="toggle-item">
-              <input type="checkbox" id="opt-strike-reticle" checked />
-              <span>辅助：显示 3D 击球瞄准圈</span>
-            </label>
-
-            <label class="toggle-item">
-              <input type="checkbox" id="opt-mini-radar" checked />
-              <span>辅助：显示左下角桌面落点雷达</span>
-            </label>
-
-            <label class="toggle-item" id="wrap-vertical-magnet">
-              <input type="checkbox" id="opt-vertical-magnet" checked />
-              <span>辅助：击球高度自动吸附（鼠标与体感均生效）</span>
-            </label>
-
-            <label class="toggle-item">
-              <input type="checkbox" id="opt-crowd" checked />
-              <span>赛场观众欢呼声效</span>
-            </label>
-
-            <label class="toggle-item">
-              <input type="checkbox" id="opt-pip" checked />
-              <span>显示体感画中画窗口（体感模式）</span>
-            </label>
-
-            <label class="toggle-item">
-              <input type="checkbox" id="opt-muted" />
-              <span>静音全部音效</span>
-            </label>
-
-            <label class="toggle-item">
-              <input type="checkbox" id="opt-replay" checked />
-              <span>精彩得分 0.4× 慢动作回放</span>
-            </label>
-
-            <label class="toggle-item">
-              <input type="checkbox" id="opt-fullscreen" checked />
-              <span>全屏显示（快捷键 F11 切换）</span>
-            </label>
-          </div>
-
-          <div class="update-card">
-            <div class="update-card-top">
-              <div>
-                <div class="update-card-title">
-                  🔄 在线更新（GitHub Releases）
-                  <span class="app-version-text version-pill">v1.1.1</span>
+            <div class="settings-content">
+              <!-- Panel 1: Control -->
+              <div class="settings-panel" role="tabpanel" aria-labelledby="stab-control" data-settings-panel="control">
+                <div class="setting-row">
+                  <div class="setting-info">
+                    <label for="opt-control-mode">操控方式</label>
+                    <small>鼠标桌面或摄像头指尖</small>
+                  </div>
+                  <select id="opt-control-mode" class="panel-select">
+                    <option value="mouse">鼠标操控</option>
+                    <option value="camera">指尖体感</option>
+                  </select>
                 </div>
-                <div id="update-status-text" class="update-status-text">已绑定仓库：yzsnow/spinlab-ping-pong</div>
+
+                <div class="setting-row">
+                  <div class="setting-info">
+                    <label for="opt-handedness">持拍手</label>
+                    <small>影响正反手默认判定</small>
+                  </div>
+                  <select id="opt-handedness" class="panel-select">
+                    <option value="right">右手</option>
+                    <option value="left">左手</option>
+                  </select>
+                </div>
+
+                <div class="setting-row">
+                  <div class="setting-info">
+                    <label for="opt-camera-view">对局视角</label>
+                    <small>比赛中可按 V 键切换</small>
+                  </div>
+                  <select id="opt-camera-view" class="panel-select">
+                    <option value="standard">标准后视</option>
+                    <option value="low">低机位沉浸</option>
+                    <option value="high">高空俯视</option>
+                    <option value="broadcast">侧斜转播</option>
+                  </select>
+                </div>
+
+                <div class="setting-row setting-row-range">
+                  <div class="setting-info">
+                    <label for="opt-sensitivity">移动灵敏度</label>
+                    <strong id="lbl-sensitivity">1.00×</strong>
+                  </div>
+                  <input type="range" id="opt-sensitivity" min="0.6" max="1.6" step="0.05" value="1.0" />
+                </div>
+
+                <div class="setting-row setting-row-range">
+                  <div class="setting-info">
+                    <label for="opt-opacity">球拍透明度</label>
+                    <strong id="lbl-opacity">72%</strong>
+                  </div>
+                  <input type="range" id="opt-opacity" min="0.35" max="1.0" step="0.01" value="0.72" />
+                </div>
+
+                <div class="setting-row">
+                  <div class="setting-info">
+                    <span>指尖基准校准</span>
+                    <small>仅体感模式需要</small>
+                  </div>
+                  <button type="button" id="btn-dialog-calibrate" class="btn btn-secondary btn-sm">开始校准</button>
+                </div>
               </div>
-              <div class="update-card-actions">
-                <button type="button" id="btn-settings-update" class="chip-btn primary-chip">🔄 检查更新</button>
-                <a
-                  href="https://github.com/yzsnow/spinlab-ping-pong/releases"
-                  target="_blank"
-                  rel="noopener"
-                  data-external-github
-                  class="chip-btn link-chip"
-                >
-                  GitHub 发布页 ↗
-                </a>
+
+              <!-- Panel 2: Match -->
+              <div class="settings-panel hidden" role="tabpanel" aria-labelledby="stab-match" data-settings-panel="match">
+                <div class="setting-row">
+                  <div class="setting-info">
+                    <label for="opt-match-bestof">快战赛制</label>
+                    <small>11 分快战总局数</small>
+                  </div>
+                  <select id="opt-match-bestof" class="panel-select">
+                    <option value="1">一局定胜 (BO1)</option>
+                    <option value="3" selected>三局两胜 (BO3)</option>
+                    <option value="5">五局三胜 (BO5)</option>
+                  </select>
+                </div>
+
+                <div class="setting-row">
+                  <div class="setting-info">
+                    <label for="opt-assist">击球手感</label>
+                    <small>甜区与容错幅度</small>
+                  </div>
+                  <select id="opt-assist" class="panel-select">
+                    <option value="casual">轻松爽玩</option>
+                    <option value="standard">竞技畅爽</option>
+                  </select>
+                </div>
+
+                <label class="setting-row switch-row">
+                  <span class="setting-info">
+                    <span>真实旋转物理</span>
+                    <small>明显侧拐与吃转反馈</small>
+                  </span>
+                  <input type="checkbox" id="opt-realistic-spin" class="switch-input" />
+                </label>
+
+                <label class="setting-row switch-row">
+                  <span class="setting-info">
+                    <span>必杀与战术技能</span>
+                    <small>启用 Q / E / Space 技能</small>
+                  </span>
+                  <input type="checkbox" id="opt-fever" class="switch-input" checked />
+                </label>
+
+                <label class="setting-row switch-row">
+                  <span class="setting-info">
+                    <span>满能自动必杀</span>
+                    <small>关闭时按 Space 主动释放</small>
+                  </span>
+                  <input type="checkbox" id="opt-auto-fever" class="switch-input" />
+                </label>
+
+                <label class="setting-row switch-row">
+                  <span class="setting-info">
+                    <span>精彩慢放回放</span>
+                    <small>高光球自动 0.4× 回放</small>
+                  </span>
+                  <input type="checkbox" id="opt-replay" class="switch-input" checked />
+                </label>
               </div>
-            </div>
-            <div id="update-progress-wrap" class="update-progress-track hidden">
-              <div id="update-progress-fill" class="update-progress-fill"></div>
+
+              <!-- Panel 3: Assist -->
+              <div class="settings-panel hidden" role="tabpanel" aria-labelledby="stab-assist" data-settings-panel="assist">
+                <label class="setting-row switch-row">
+                  <span class="setting-info">
+                    <span>桌面落点光环</span>
+                    <small>预判球在台面落点</small>
+                  </span>
+                  <input type="checkbox" id="opt-landing-hint" class="switch-input" checked />
+                </label>
+
+                <label class="setting-row switch-row">
+                  <span class="setting-info">
+                    <span>3D 击球瞄准圈</span>
+                    <small>提示最佳击球时机</small>
+                  </span>
+                  <input type="checkbox" id="opt-strike-reticle" class="switch-input" checked />
+                </label>
+
+                <label class="setting-row switch-row">
+                  <span class="setting-info">
+                    <span>落点雷达</span>
+                    <small>左下角迷你台面落点</small>
+                  </span>
+                  <input type="checkbox" id="opt-mini-radar" class="switch-input" checked />
+                </label>
+
+                <label class="setting-row switch-row" id="wrap-vertical-magnet">
+                  <span class="setting-info">
+                    <span>击球高度吸附</span>
+                    <small>辅助对齐来球高度</small>
+                  </span>
+                  <input type="checkbox" id="opt-vertical-magnet" class="switch-input" checked />
+                </label>
+
+                <label class="setting-row switch-row">
+                  <span class="setting-info">
+                    <span>体感画中画</span>
+                    <small>右下角实时追踪窗口</small>
+                  </span>
+                  <input type="checkbox" id="opt-pip" class="switch-input" checked />
+                </label>
+              </div>
+
+              <!-- Panel 4: Graphics & Audio -->
+              <div class="settings-panel hidden" role="tabpanel" aria-labelledby="stab-av" data-settings-panel="av">
+                <div class="setting-row">
+                  <div class="setting-info">
+                    <label for="opt-graphics-quality">画质档位</label>
+                    <small>阴影与观众席细节</small>
+                  </div>
+                  <select id="opt-graphics-quality" class="panel-select">
+                    <option value="auto">自动适配</option>
+                    <option value="high">高画质</option>
+                    <option value="medium">中画质</option>
+                    <option value="low">流畅优先</option>
+                  </select>
+                </div>
+
+                <div class="setting-row">
+                  <div class="setting-info">
+                    <label for="opt-fps-limit">帧率上限</label>
+                    <small>控制功耗与发热</small>
+                  </div>
+                  <select id="opt-fps-limit" class="panel-select">
+                    <option value="0">不限</option>
+                    <option value="120">120 FPS</option>
+                    <option value="60">60 FPS</option>
+                    <option value="30">30 FPS</option>
+                  </select>
+                </div>
+
+                <label class="setting-row switch-row">
+                  <span class="setting-info">
+                    <span>全屏显示</span>
+                    <small>快捷键 F11 切换</small>
+                  </span>
+                  <input type="checkbox" id="opt-fullscreen" class="switch-input" checked />
+                </label>
+
+                <div class="setting-row setting-row-range">
+                  <div class="setting-info">
+                    <label for="opt-volume">主音量</label>
+                    <strong id="lbl-volume">75%</strong>
+                  </div>
+                  <input type="range" id="opt-volume" min="0" max="1" step="0.05" value="0.75" />
+                </div>
+
+                <label class="setting-row switch-row">
+                  <span class="setting-info">
+                    <span>静音全部音效</span>
+                    <small>保留画面提示</small>
+                  </span>
+                  <input type="checkbox" id="opt-muted" class="switch-input" />
+                </label>
+
+                <label class="setting-row switch-row">
+                  <span class="setting-info">
+                    <span>观众欢呼声效</span>
+                    <small>得分时的场馆氛围</small>
+                  </span>
+                  <input type="checkbox" id="opt-crowd" class="switch-input" checked />
+                </label>
+              </div>
+
+              <!-- Panel 5: About & Update -->
+              <div class="settings-panel hidden" role="tabpanel" aria-labelledby="stab-about" data-settings-panel="about">
+                <div class="about-card">
+                  <div class="about-head">
+                    <strong>SpinLab 乒乓</strong>
+                    <span class="app-version-text status-tag">v1.2.0</span>
+                  </div>
+                  <p id="update-status-text" class="update-status-text">已绑定仓库：yzsnow/spinlab-ping-pong</p>
+                  <div id="update-progress-wrap" class="update-progress-track hidden">
+                    <div id="update-progress-fill" class="update-progress-fill"></div>
+                  </div>
+                  <div class="about-actions">
+                    <button type="button" id="btn-settings-update" class="btn btn-primary btn-sm">检查更新</button>
+                    <a
+                      href="https://github.com/yzsnow/spinlab-ping-pong/releases"
+                      target="_blank"
+                      rel="noopener"
+                      data-external-github
+                      class="btn btn-secondary btn-sm link-btn"
+                    >发布页</a>
+                    <a href="./privacy-policy.html" target="_blank" rel="noopener" class="btn btn-ghost btn-sm link-btn">隐私政策</a>
+                  </div>
+                </div>
+              </div>
             </div>
           </div>
 
-          <div class="settings-footer">
-            <button type="button" id="btn-dialog-calibrate" class="chip-btn primary-chip">🎯 校准指尖位置</button>
-            <button type="submit" value="done" class="chip-btn">完成</button>
-          </div>
+          <footer class="modal-footer">
+            <span class="footer-note">所有更改实时生效并自动保存</span>
+            <button type="submit" value="done" class="btn btn-primary btn-sm">完成</button>
+          </footer>
         </form>
       </dialog>
 
-      <!-- 2. World Tour Stage Selector Modal -->
+      <!-- 2. World Tour Stage Selector -->
       <dialog id="tour-dialog" closedby="any" aria-labelledby="tour-dialog-title">
         <form method="dialog" class="modal-shell">
-          <div class="settings-header">
-            <h1 id="tour-dialog-title">🏆 世界乒坛巡回赛 · 选关</h1>
-            <button type="submit" value="close" class="icon-close-btn" aria-label="关闭选关" autofocus>✕</button>
-          </div>
+          <header class="modal-header">
+            <h1 id="tour-dialog-title">世界巡回赛 · 选关</h1>
+            <div class="header-right-group">
+              <button type="button" id="btn-tour-loadout" class="btn btn-secondary btn-sm">赛前配招</button>
+              <button type="submit" value="close" class="icon-close-btn" aria-label="关闭选关" autofocus>✕</button>
+            </div>
+          </header>
           <div id="tour-stages-list" class="catalog-list"></div>
         </form>
       </dialog>
 
-      <!-- 3. Armory (Paddles & Table Themes) Modal -->
+      <!-- 2b. Skill Loadout Builder (Two-Level Slot Switcher) -->
+      <dialog id="loadout-dialog" closedby="any" aria-labelledby="loadout-title">
+        <form method="dialog" class="modal-shell modal-wide">
+          <header class="modal-header">
+            <h1 id="loadout-title">战技组搭</h1>
+            <button type="submit" value="close" class="icon-close-btn" aria-label="关闭战技组搭" autofocus>✕</button>
+          </header>
+
+          <div class="loadout-slot-tabs" role="tablist" aria-label="技能槽位">
+            <button type="button" class="loadout-slot-tab active" data-slot="slotQ" role="tab" aria-selected="true">
+              <span class="slot-key-label">Q</span>
+              <div class="slot-tab-meta">
+                <small>战术槽 1</small>
+                <strong id="slot-q-preview">假动作晃点</strong>
+              </div>
+            </button>
+            <button type="button" class="loadout-slot-tab" data-slot="slotE" role="tab" aria-selected="false">
+              <span class="slot-key-label">E</span>
+              <div class="slot-tab-meta">
+                <small>战术槽 2</small>
+                <strong id="slot-e-preview">心流时缓</strong>
+              </div>
+            </button>
+            <button type="button" class="loadout-slot-tab" data-slot="slotUlt" role="tab" aria-selected="false">
+              <span class="slot-key-label ult">SPACE</span>
+              <div class="slot-tab-meta">
+                <small>终极必杀</small>
+                <strong id="slot-ult-preview">随底板专属</strong>
+              </div>
+            </button>
+          </div>
+
+          <div class="loadout-panels">
+            <div class="loadout-panel" role="tabpanel" data-slot-panel="slotQ">
+              <div id="loadout-q-grid" class="loadout-grid"></div>
+            </div>
+            <div class="loadout-panel hidden" role="tabpanel" data-slot-panel="slotE">
+              <div id="loadout-e-grid" class="loadout-grid"></div>
+            </div>
+            <div class="loadout-panel hidden" role="tabpanel" data-slot-panel="slotUlt">
+              <div id="loadout-ult-grid" class="loadout-grid"></div>
+            </div>
+          </div>
+
+          <footer class="modal-footer">
+            <span class="footer-note">点选即保存，对局中实时生效</span>
+            <button type="submit" value="done" class="btn btn-primary btn-sm">完成</button>
+          </footer>
+        </form>
+      </dialog>
+
+      <!-- 2c. Roguelike 3-Choice Perk Draft -->
+      <dialog id="rogue-draft-dialog" aria-labelledby="rogue-draft-title">
+        <form method="dialog" class="modal-shell modal-wide">
+          <header class="modal-header">
+            <h1 id="rogue-draft-title">选择一项词条</h1>
+            <span id="rogue-draft-stage-pill" class="status-tag tag-gold">第 1 关准备</span>
+          </header>
+          <p id="rogue-draft-sub" class="modal-note">每关胜利叠加新词条</p>
+          <div id="rogue-draft-grid" class="rogue-draft-grid"></div>
+          <div id="rogue-endless-choice" class="pause-actions hidden">
+            <button type="button" id="btn-rogue-endless" class="btn btn-primary">进入无尽模式（第 6 关+）</button>
+            <button type="button" id="btn-rogue-cashout" class="btn btn-secondary">结算通关奖励</button>
+          </div>
+        </form>
+      </dialog>
+
+      <!-- 3. Equipment Workshop (Compact Bar + Two-Level Master-Detail) -->
       <dialog id="armory-dialog" closedby="any" aria-labelledby="armory-title">
-        <form method="dialog" class="modal-shell">
-          <div class="settings-header">
-            <h1 id="armory-title">🏓 球拍与球台工坊</h1>
+        <form method="dialog" class="modal-shell armory-modal-shell">
+          <header class="modal-header">
+            <h1 id="armory-title">器材工坊</h1>
             <div class="header-right-group">
-              <span class="coin-pill static-coin">🪙 <span id="armory-coins">0</span></span>
+              <span class="cr-chip static-coin"><span class="cr-tag">CR</span> <span id="armory-coins">0</span></span>
               <button type="submit" value="close" class="icon-close-btn" aria-label="关闭工坊" autofocus>✕</button>
             </div>
+          </header>
+
+          <!-- Compact equipped summary bar -->
+          <div class="wb-strip" aria-label="当前装配">
+            <div class="wb-strip-item">
+              <small>底板</small>
+              <strong id="wb-blade-name">科贝尔</strong>
+            </div>
+            <span class="wb-sep" aria-hidden="true"></span>
+            <div class="wb-strip-item">
+              <span id="wb-fh-swatch" class="wb-swatch-sm"></span>
+              <small>FH</small>
+              <strong id="wb-fh-name">H3-NEO</strong>
+            </div>
+            <span class="wb-sep" aria-hidden="true"></span>
+            <div class="wb-strip-item">
+              <span id="wb-bh-swatch" class="wb-swatch-sm"></span>
+              <small>BH</small>
+              <strong id="wb-bh-name">T05</strong>
+            </div>
+            <span class="wb-sep" aria-hidden="true"></span>
+            <div class="wb-strip-item">
+              <small>球台</small>
+              <strong id="wb-theme-name">奥运深蓝</strong>
+            </div>
           </div>
-          <p id="armory-feedback" class="modal-note">通过比赛、巡回赛与街机挑战赢取金币，实时解锁球拍与主题赛场！</p>
-          <h2 class="section-subhead">精选球拍（6 款）</h2>
-          <div id="armory-paddles" class="armory-grid"></div>
-          <h2 class="section-subhead">赛场与球台主题（4 款）</h2>
-          <div id="armory-themes" class="armory-grid"></div>
+
+          <!-- Level-1 Category Tabs + Level-2 Rubber Filter -->
+          <div class="armory-nav-bar">
+            <div class="armory-tabs" role="tablist" aria-label="工坊分类">
+              <button type="button" class="armory-tab active" data-tab="blades" role="tab" aria-selected="true">底板 (6)</button>
+              <button type="button" class="armory-tab" data-tab="rubbers" role="tab" aria-selected="false">胶皮 (8)</button>
+              <button type="button" class="armory-tab" data-tab="tables" role="tab" aria-selected="false">赛场 (4)</button>
+            </div>
+
+            <div id="armory-rubber-filter" class="sub-filter hidden" role="group" aria-label="胶皮细类">
+              <button type="button" class="filter-chip active" data-filter="all">全部</button>
+              <button type="button" class="filter-chip" data-filter="inverted">反胶</button>
+              <button type="button" class="filter-chip" data-filter="special">颗粒 / 防弧</button>
+            </div>
+          </div>
+
+          <!-- Master-Detail Split -->
+          <div class="armory-master-detail">
+            <div id="armory-list" class="armory-list" role="listbox" aria-label="器材列表"></div>
+            <section id="armory-detail" class="armory-detail" aria-live="polite"></section>
+          </div>
+
+          <footer class="modal-footer">
+            <span id="armory-feedback" class="footer-note">对局中按 R 键可随时倒板互换正反手胶皮</span>
+            <button type="submit" value="done" class="btn btn-secondary btn-sm">关闭</button>
+          </footer>
         </form>
       </dialog>
 
-      <!-- 4. Career Profile & Achievements Modal -->
+      <!-- 4. Career Profile (Two-Level Tabs) -->
       <dialog id="profile-dialog" closedby="any" aria-labelledby="profile-title">
-        <form method="dialog" class="modal-shell">
-          <div class="settings-header">
-            <h1 id="profile-title">🎖️ 生涯战绩与成就徽章</h1>
+        <form method="dialog" class="modal-shell modal-wide">
+          <header class="modal-header">
+            <h1 id="profile-title">生涯成就</h1>
             <button type="submit" value="close" class="icon-close-btn" aria-label="关闭生涯面板" autofocus>✕</button>
+          </header>
+
+          <div class="inline-tabs" role="tablist" aria-label="生涯视图">
+            <button type="button" class="inline-tab active" data-profile-tab="overview" role="tab" aria-selected="true">生涯概览</button>
+            <button type="button" class="inline-tab" data-profile-tab="achievements" role="tab" aria-selected="false">
+              成就徽章 (<span id="ach-count">0/12</span>)
+            </button>
           </div>
-          <div id="profile-stats-grid" class="stats-summary-grid"></div>
-          <h2 class="section-subhead">成就徽章（<span id="ach-count">0/12</span>）</h2>
-          <div id="achievements-list" class="achievements-grid"></div>
+
+          <div data-profile-panel="overview" role="tabpanel">
+            <div id="profile-stats-grid" class="stats-summary-grid"></div>
+          </div>
+          <div data-profile-panel="achievements" role="tabpanel" class="hidden">
+            <div id="achievements-list" class="achievements-grid"></div>
+          </div>
         </form>
       </dialog>
 
-      <!-- 5. Tutorial & Mobile App Install Guide Modal -->
+      <!-- 5. Guide (Two-Level Tabs) -->
       <dialog id="guide-dialog" closedby="any" aria-labelledby="guide-title">
         <form method="dialog" class="modal-shell">
-          <div class="settings-header">
-            <h1 id="guide-title">🎮 玩法教学指南</h1>
+          <header class="modal-header">
+            <h1 id="guide-title">操作指南</h1>
             <button type="submit" value="close" class="icon-close-btn" aria-label="关闭指南" autofocus>✕</button>
+          </header>
+
+          <div class="inline-tabs" role="tablist" aria-label="指南分类">
+            <button type="button" class="inline-tab active" data-guide-tab="controls" role="tab" aria-selected="true">基础操控</button>
+            <button type="button" class="inline-tab" data-guide-tab="spin" role="tab" aria-selected="false">发球与旋转</button>
+            <button type="button" class="inline-tab" data-guide-tab="tactics" role="tab" aria-selected="false">战术与器材</button>
           </div>
-          <div class="guide-cards">
-            <div class="guide-card">
-              <h3>🖱️ 鼠标爽快操控（Windows 桌面默认）</h3>
-              <p><strong>发球两步走</strong>：先<strong>单击左键（或按空格）将球抛起</strong>，球跃至最高点光环变绿时移动鼠标挥拍或再点左键，即可触发<strong>⚡ 完美加速发球</strong>！对拉时按住左键可打出强力快球。</p>
-            </div>
-            <div class="guide-card">
-              <h3>☝️ 摄像头 AI 指尖体感（高速灵敏）</h3>
-              <p>无需举起整只手掌，只需<strong>伸出食指</strong>即可快速操控球拍！发球时<strong>食指向上一挑</strong>即可抛球，再顺势挥动指尖击球过网。100% 本地离线运算，零隐私上传。</p>
-            </div>
-            <div class="guide-card">
-              <h3>🎥 多视角与辅助自定义</h3>
-              <p>对局中随时按 <strong>V 键</strong>（或点击顶部视角按钮）在标准后视、低机位沉浸、高空俯视与侧斜转播间平滑切换；按 <strong>F11</strong> 切换全屏；桌面落点光环、3D 瞄准圈、落点雷达与高度辅助均可在设置中单独开关。</p>
-            </div>
-            <div class="guide-card highlight-guide">
-              <h3>🔥 爽快趣味与技能特效</h3>
-              <ul>
-                <li><strong>爽快又不失刺激</strong>：告别刁钻的仿真摩擦与角度门槛，极限大力挥拍时仍保留小概率擦网、擦边与出界刺激感！</li>
-                <li><strong>技能球炫酷拖尾</strong>：完美发球自带青金电弧光带，能量满格的「烈焰爆冲」轰出金色火焰光带与粒子火花！</li>
-              </ul>
-            </div>
+
+          <div class="guide-panel" data-guide-panel="controls" role="tabpanel">
+            <ul class="guide-list">
+              <li><span><kbd>鼠标移动</kbd></span><span>控制球拍位置，左键重炮加速</span></li>
+              <li><span><kbd>右键</kbd> / <kbd>S</kbd></span><span>搓近网短球，削减对手重心</span></li>
+              <li><span><kbd>V</kbd></span><span>切换四种对局视角</span></li>
+              <li><span><kbd>P</kbd> / <kbd>Esc</kbd></span><span>暂停比赛或返回设置</span></li>
+              <li><span><kbd>F11</kbd></span><span>切换全屏显示</span></li>
+              <li><span>指尖体感</span><span>伸出食指即可控拍，本地离线运行</span></li>
+            </ul>
           </div>
-          <div class="settings-footer">
-            <a href="./privacy-policy.html" target="_blank" rel="noopener" class="privacy-link">查看隐私政策</a>
-            <button type="submit" value="ok" class="chip-btn primary-chip">开始打球！</button>
+
+          <div class="guide-panel hidden" data-guide-panel="spin" role="tabpanel">
+            <ul class="guide-list">
+              <li><span>两步发球</span><span>先单击左键/空格抛球，绿环亮起挥拍击出</span></li>
+              <li><span><kbd>W</kbd></span><span>拉出强上旋弧圈</span></li>
+              <li><span><kbd>S</kbd></span><span>打出强下旋短球</span></li>
+              <li><span><kbd>A</kbd> / <kbd>D</kbd></span><span>施加左 / 右侧旋拐弯</span></li>
+              <li><span>真实旋转</span><span>可在「设置 → 对局与手感」中开启</span></li>
+            </ul>
           </div>
+
+          <div class="guide-panel hidden" data-guide-panel="tactics" role="tabpanel">
+            <ul class="guide-list">
+              <li><span><kbd>Q</kbd> / <kbd>E</kbd></span><span>释放槽位战术技能（35–45 能量）</span></li>
+              <li><span><kbd>Space</kbd></span><span>满 100 能量释放终极必杀</span></li>
+              <li><span><kbd>R</kbd></span><span>实战 180° 倒板互换正反手胶皮</span></li>
+              <li><span>重心破防</span><span>大角度调动与短球击破对手，弹出金色机会球</span></li>
+            </ul>
+          </div>
+
+          <footer class="modal-footer">
+            <a href="./privacy-policy.html" target="_blank" rel="noopener" class="meta-link">查看隐私政策</a>
+            <button type="submit" value="ok" class="btn btn-primary btn-sm">知道了</button>
+          </footer>
         </form>
       </dialog>
 
-      <!-- 5b. Local 2P Split-Screen Setup Dialog -->
+      <!-- 5b. Local 2P Setup -->
       <dialog id="versus-dialog" closedby="any" aria-labelledby="versus-title">
         <form method="dialog" class="modal-shell narrow-modal">
-          <div class="settings-header">
-            <h1 id="versus-title">⚔️ 本地双人 · 左右分屏</h1>
+          <header class="modal-header">
+            <h1 id="versus-title">本地双人</h1>
             <button type="submit" value="close" class="icon-close-btn" aria-label="关闭双人设置" autofocus>✕</button>
-          </div>
-          <div class="settings-grid" style="grid-template-columns:1fr;">
-            <div class="setting-item">
+          </header>
+          <div class="setting-row">
+            <div class="setting-info">
               <label for="opt-versus-points">赛制局分</label>
-              <select id="opt-versus-points" class="panel-select">
-                <option value="5">5 分速战（轻松体验）</option>
-                <option value="11" selected>11 分标准赛</option>
-              </select>
+              <small>每局获胜分</small>
             </div>
-            <div class="setting-item">
-              <label for="opt-versus-layout">左右分屏分配</label>
-              <select id="opt-versus-layout" class="panel-select">
-                <option value="mouse" selected>左屏 P1 鼠标  |  右屏 P2 体感</option>
-                <option value="camera">左屏 P2 体感  |  右屏 P1 鼠标</option>
-              </select>
-            </div>
-            <p class="modal-note">
-              进入对局后鼠标将自动锁定只控制 P1；按 <strong>Esc</strong> 或 <strong>P</strong> 暂停/释放鼠标。体感一方自动开启高度微调吸附，双人模式不计入 XP 与金币。
-            </p>
+            <select id="opt-versus-points" class="panel-select">
+              <option value="5">5 分速战</option>
+              <option value="11" selected>11 分标准</option>
+            </select>
           </div>
+          <div class="setting-row">
+            <div class="setting-info">
+              <label for="opt-versus-layout">分屏分配</label>
+              <small>左屏 / 右屏操控</small>
+            </div>
+            <select id="opt-versus-layout" class="panel-select">
+              <option value="mouse" selected>P1 鼠标 | P2 体感</option>
+              <option value="camera">P2 体感 | P1 鼠标</option>
+            </select>
+          </div>
+          <p class="modal-note">按 Esc 或 P 暂停并释放鼠标，双人对战不计入经验与积分。</p>
           <div class="pause-actions">
-            <button type="button" id="btn-versus-start" class="cta-btn orange-cta">⚔️ 立即开战!</button>
+            <button type="button" id="btn-versus-start" class="btn btn-primary">开始对战</button>
           </div>
         </form>
       </dialog>
 
-      <!-- 6. Pause Modal -->
+      <!-- 6. Pause -->
       <dialog id="pause-dialog" closedby="any" aria-labelledby="pause-title">
         <form method="dialog" class="modal-shell narrow-modal">
-          <div class="settings-header">
-            <h1 id="pause-title">⏸ 游戏已暂停</h1>
+          <header class="modal-header">
+            <h1 id="pause-title">已暂停</h1>
             <button type="submit" value="resume" class="icon-close-btn" aria-label="继续游戏" autofocus>✕</button>
-          </div>
+          </header>
           <div class="pause-actions">
-            <button type="button" id="btn-pause-resume" class="cta-btn cyan-cta">▶ 继续比赛</button>
-            <button type="button" id="btn-pause-restart" class="cta-btn">↻ 重新开始本局</button>
-            <button type="button" id="btn-pause-settings" class="ghost-btn">⚙️ 操控与声音设置</button>
-            <button type="button" id="btn-pause-lobby" class="ghost-btn">🏠 返回主大厅</button>
-            <button type="button" id="btn-pause-quit" class="ghost-btn quit-ghost-btn">🚪 退出游戏</button>
+            <button type="button" id="btn-pause-resume" class="btn btn-primary">继续比赛</button>
+            <button type="button" id="btn-pause-restart" class="btn btn-secondary">重新开始</button>
+            <button type="button" id="btn-pause-settings" class="btn btn-ghost">系统设置</button>
+            <button type="button" id="btn-pause-lobby" class="btn btn-ghost">返回大厅</button>
+            <button type="button" id="btn-pause-quit" class="btn btn-ghost quit-ghost-btn">退出游戏</button>
           </div>
         </form>
       </dialog>
 
-      <!-- 7. Match / Arcade End Result Summary Modal -->
+      <!-- 7. Match Result -->
       <dialog id="result-dialog" aria-labelledby="result-headline">
         <form method="dialog" class="modal-shell narrow-modal result-modal">
           <div class="result-banner">
-            <h1 id="result-headline">🎉 比赛获胜!</h1>
-            <p id="result-subtitle">对手：社区新星 · 小林</p>
+            <h1 id="result-headline">比赛获胜</h1>
+            <p id="result-subtitle">对手：小林</p>
             <div id="result-score" class="result-score-big">11 : 6</div>
           </div>
 
           <div class="reward-row">
-            <div class="reward-pill gold-reward">+<span id="res-coins">150</span> 🪙 金币</div>
-            <div class="reward-pill cyan-reward">+<span id="res-xp">120</span> ✨ 经验</div>
+            <div class="reward-pill gold-reward">+<span id="res-coins">150</span> CR</div>
+            <div class="reward-pill info-reward">+<span id="res-xp">120</span> XP</div>
           </div>
 
           <div class="result-stats-row">
@@ -804,7 +1095,7 @@
             </div>
             <div class="mini-stat-box">
               <span>最高转速</span>
-              <strong id="res-spin">0 rev/s</strong>
+              <strong id="res-spin">0 r/s</strong>
             </div>
             <div class="mini-stat-box">
               <span id="res-hl-label">最长对拉</span>
@@ -815,9 +1106,9 @@
           <div id="res-achievements" class="res-achievements hidden"></div>
 
           <div class="pause-actions">
-            <button type="button" id="btn-res-next-tour" class="cta-btn gold-cta hidden">挑战下一站 ▶</button>
-            <button type="button" id="btn-res-replay" class="cta-btn cyan-cta">↻ 再来一局</button>
-            <button type="button" id="btn-res-lobby" class="ghost-btn">🏠 返回主大厅</button>
+            <button type="button" id="btn-res-next-tour" class="btn btn-gold hidden">挑战下一站</button>
+            <button type="button" id="btn-res-replay" class="btn btn-primary">再来一局</button>
+            <button type="button" id="btn-res-lobby" class="btn btn-ghost">返回大厅</button>
           </div>
         </form>
       </dialog>

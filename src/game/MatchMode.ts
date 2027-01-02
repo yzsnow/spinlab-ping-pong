@@ -9,13 +9,24 @@ import type {
   PaddleState,
   ServeSpinKey,
 } from '../types';
+import { clearBallCombatFlags } from '../physics/BallPhysics';
 import { BALL_RADIUS, TABLE_HALF_WIDTH, TABLE_HEIGHT } from '../physics/constants';
 import { solveServeVelocity, solveShotVelocity } from '../physics/TrajectoryPredictor';
 
 export interface MatchCallbacks {
   onCallout?: (event: CalloutEvent) => void;
   onPointResult?: (winner: 'player' | 'ai', rallyHits: number) => void;
-  onMatchOver?: (winner: 'player' | 'ai', playerScore: number, aiScore: number, longestRally: number) => void;
+  onTryPlayerShieldSave?: (reason?: string) => boolean;
+  onGameOver?: (winner: 'player' | 'ai', playerGames: number, aiGames: number, gameNum: number) => void;
+  onMatchOver?: (
+    winner: 'player' | 'ai',
+    playerScore: number,
+    aiScore: number,
+    longestRally: number,
+    playerGames: number,
+    aiGames: number,
+    gameHistory: Array<{ player: number; ai: number }>,
+  ) => void;
 }
 
 /** Delay after tossing before the paddle can strike the rising ball (prevents instant hit on toss click). */
@@ -30,6 +41,11 @@ export class MatchMode {
   public playerScore = 0;
   public aiScore = 0;
   public targetPoints = 11;
+  public bestOfGames: 1 | 3 | 5 = 1;
+  public playerGames = 0;
+  public aiGames = 0;
+  public gameHistory: Array<{ player: number; ai: number }> = [];
+  public nextPlayerPointBonus = 0;
   public rivalLabel = 'AI';
   public server: 'player' | 'ai' = 'player';
   public winner: 'player' | 'ai' | null = null;
@@ -42,6 +58,7 @@ export class MatchMode {
   private isHighToss = false;
   private simplifiedServe = false;
   private humanP2 = false;
+  private initialServerOfGame: 'player' | 'ai' = 'player';
   private callbacks: MatchCallbacks;
 
   constructor(callbacks: MatchCallbacks = {}) {
@@ -56,18 +73,38 @@ export class MatchMode {
     this.simplifiedServe = enabled;
   }
 
-  configureMatch(targetPoints = 11, rivalLabel = 'AI'): void {
+  configureMatch(targetPoints = 11, rivalLabel = 'AI', bestOfGames: 1 | 3 | 5 = 1): void {
     this.targetPoints = targetPoints;
     this.rivalLabel = rivalLabel;
+    this.bestOfGames = bestOfGames;
   }
 
   reset(): void {
     this.playerScore = 0;
     this.aiScore = 0;
+    this.playerGames = 0;
+    this.aiGames = 0;
+    this.gameHistory = [];
+    this.nextPlayerPointBonus = 0;
+    this.initialServerOfGame = 'player';
     this.server = 'player';
     this.winner = null;
     this.rallyHits = 0;
     this.longestRally = 0;
+    this.phase = 'SERVE_READY';
+    this.phaseTimer = 0;
+    this.stallTimer = 0;
+    this.tossHeightPeak = 0;
+    this.isHighToss = false;
+  }
+
+  advanceToNextGame(): void {
+    this.playerScore = 0;
+    this.aiScore = 0;
+    this.nextPlayerPointBonus = 0;
+    this.rallyHits = 0;
+    this.initialServerOfGame = this.initialServerOfGame === 'player' ? 'ai' : 'player';
+    this.server = this.initialServerOfGame;
     this.phase = 'SERVE_READY';
     this.phaseTimer = 0;
     this.stallTimer = 0;
@@ -127,7 +164,7 @@ export class MatchMode {
         ? '⚡ 完美时机！按住 W/S/A/D/Q/E 选旋转并挥拍/点击！'
         : '球已抛起！W上旋 S下旋 A/D侧旋 Q/E侧上/下 · 移动或点击发球';
     } else if (this.phase === 'MATCH_OVER') {
-      servePrompt = '点击 / 空格 / 手指上挑 再来一局 · Esc 返回大厅';
+      servePrompt = '点击 / 空格 继续 · Esc 返回大厅';
     }
 
     return {
@@ -135,6 +172,12 @@ export class MatchMode {
       playerScore: this.playerScore,
       aiScore: this.aiScore,
       targetPoints: this.targetPoints,
+      bestOfGames: this.bestOfGames,
+      playerGames: this.playerGames,
+      aiGames: this.aiGames,
+      currentGameNumber:
+        this.phase === 'MATCH_OVER' ? this.gameHistory.length : this.gameHistory.length + 1,
+      gameHistory: this.gameHistory.map((g) => ({ ...g })),
       server: this.server,
       isDeuce: this.getIsDeuce(),
       isMatchPoint: this.getIsMatchPoint(),
@@ -162,8 +205,7 @@ export class MatchMode {
     ball.bouncesOnAI = 0;
     ball.hitNet = false;
     ball.isServeBall = true;
-    ball.isFeverShot = false;
-    ball.isPerfectServe = false;
+    clearBallCombatFlags(ball);
   }
 
   /**
@@ -195,8 +237,7 @@ export class MatchMode {
     ball.bouncesOnAI = 0;
     ball.hitNet = false;
     ball.isServeBall = true;
-    ball.isFeverShot = false;
-    ball.isPerfectServe = false;
+    clearBallCombatFlags(ball);
     this.phase = 'SERVE_TOSS';
     this.phaseTimer = 0;
     this.stallTimer = 0;
@@ -484,8 +525,8 @@ export class MatchMode {
     ball.bouncesOnAI = 0;
     ball.hitNet = false;
     ball.isServeBall = true;
+    clearBallCombatFlags(ball);
     ball.isPerfectServe = isPerfect;
-    ball.isFeverShot = false;
 
     this.phase = 'SERVE_IN_FLIGHT';
     this.phaseTimer = 0;
@@ -556,6 +597,11 @@ export class MatchMode {
         this.phase = 'SERVE_READY';
         this.phaseTimer = 0;
       }
+    } else if (this.phase === 'GAME_END') {
+      ball.active = false;
+      if (this.phaseTimer >= 1.75) {
+        this.advanceToNextGame();
+      }
     } else if (this.phase === 'RALLY' || this.phase === 'SERVE_IN_FLIGHT') {
       const outOfPlay =
         !ball.active ||
@@ -596,7 +642,12 @@ export class MatchMode {
    * Processes physics collision events according to table-tennis rules.
    */
   handleCollisionEvent(ev: CollisionEvent, ball: BallState): void {
-    if (this.phase === 'POINT_END' || this.phase === 'MATCH_OVER' || this.phase === 'SERVE_READY') {
+    if (
+      this.phase === 'POINT_END' ||
+      this.phase === 'GAME_END' ||
+      this.phase === 'MATCH_OVER' ||
+      this.phase === 'SERVE_READY'
+    ) {
       return;
     }
 
@@ -764,24 +815,51 @@ export class MatchMode {
    * Awards a point, rotates server, and checks Deuce / match end.
    */
   awardPoint(winner: 'player' | 'ai', reason?: string): void {
-    if (this.phase === 'POINT_END' || this.phase === 'MATCH_OVER') return;
+    if (this.phase === 'POINT_END' || this.phase === 'GAME_END' || this.phase === 'MATCH_OVER') return;
     this.stallTimer = 0;
+
+    // Guard Shield intercepts a player point loss during rally & keeps point alive!
+    if (
+      winner === 'ai' &&
+      (this.phase === 'RALLY' || this.phase === 'SERVE_IN_FLIGHT') &&
+      this.callbacks.onTryPlayerShieldSave?.(reason)
+    ) {
+      this.phaseTimer = 0;
+      this.rallyHits += 1;
+      return;
+    }
 
     if (this.rallyHits > this.longestRally) {
       this.longestRally = this.rallyHits;
     }
 
-    if (winner === 'player') this.playerScore += 1;
+    const bonus = winner === 'player' ? this.nextPlayerPointBonus : 0;
+    this.nextPlayerPointBonus = 0;
+    if (winner === 'player') this.playerScore += 1 + bonus;
     else this.aiScore += 1;
 
-    const pWin = this.playerScore >= this.targetPoints && this.playerScore - this.aiScore >= 2;
-    const aWin = this.aiScore >= this.targetPoints && this.aiScore - this.playerScore >= 2;
+    const pGameWin = this.playerScore >= this.targetPoints && this.playerScore - this.aiScore >= 2;
+    const aGameWin = this.aiScore >= this.targetPoints && this.aiScore - this.playerScore >= 2;
     const deucePt = this.targetPoints - 1;
+    const gamesToWin = Math.ceil(this.bestOfGames / 2);
 
-    if (pWin || aWin) {
-      this.winner = pWin ? 'player' : 'ai';
-      this.phase = 'MATCH_OVER';
-      this.phaseTimer = 0;
+    let gameEnded = false;
+    let gameWinner: 'player' | 'ai' | null = null;
+    if (pGameWin || aGameWin) {
+      gameEnded = true;
+      gameWinner = pGameWin ? 'player' : 'ai';
+      if (gameWinner === 'player') this.playerGames += 1;
+      else this.aiGames += 1;
+      this.gameHistory.push({ player: this.playerScore, ai: this.aiScore });
+
+      if (this.playerGames >= gamesToWin || this.aiGames >= gamesToWin) {
+        this.winner = this.playerGames >= gamesToWin ? 'player' : 'ai';
+        this.phase = 'MATCH_OVER';
+        this.phaseTimer = 0;
+      } else {
+        this.phase = 'GAME_END';
+        this.phaseTimer = 0;
+      }
     } else {
       const total = this.playerScore + this.aiScore;
       if (this.getIsDeuce()) {
@@ -796,14 +874,45 @@ export class MatchMode {
     // Invoke callbacks AFTER updating phase & server so listeners observe authoritative state
     this.callbacks.onPointResult?.(winner, this.rallyHits);
 
-    if (pWin || aWin) {
+    if (this.phase === 'MATCH_OVER') {
+      const scoreSummary =
+        this.bestOfGames > 1
+          ? `大比分 ${this.playerGames}:${this.aiGames} (${this.playerScore}:${this.aiScore})`
+          : `${this.playerScore} : ${this.aiScore}`;
       this.callbacks.onCallout?.({
-        text: pWin ? 'VICTORY! 胜利!' : 'DEFEAT 惜败',
-        subtext: `${this.playerScore} : ${this.aiScore}`,
-        tone: pWin ? 'gold' : 'warn',
+        text: this.winner === 'player' ? 'VICTORY! 胜利!' : 'DEFEAT 惜败',
+        subtext: scoreSummary,
+        tone: this.winner === 'player' ? 'gold' : 'warn',
         durationMs: 2200,
       });
-      this.callbacks.onMatchOver?.(this.winner!, this.playerScore, this.aiScore, this.longestRally);
+      this.callbacks.onMatchOver?.(
+        this.winner!,
+        this.playerScore,
+        this.aiScore,
+        this.longestRally,
+        this.playerGames,
+        this.aiGames,
+        this.gameHistory.map((g) => ({ ...g })),
+      );
+      return;
+    }
+
+    if (gameEnded && gameWinner) {
+      this.callbacks.onGameOver?.(
+        gameWinner,
+        this.playerGames,
+        this.aiGames,
+        this.gameHistory.length,
+      );
+      this.callbacks.onCallout?.({
+        text:
+          gameWinner === 'player'
+            ? `🏅 第 ${this.gameHistory.length} 局获胜!`
+            : `第 ${this.gameHistory.length} 局惜败`,
+        subtext: `大比分 ${this.playerGames} : ${this.aiGames} · 局分 ${this.playerScore} : ${this.aiScore}`,
+        tone: gameWinner === 'player' ? 'gold' : 'warn',
+        durationMs: 1650,
+      });
       return;
     }
 
@@ -815,17 +924,29 @@ export class MatchMode {
         durationMs: 1300,
       });
     } else if (this.getIsMatchPoint()) {
+      const isDecider =
+        this.bestOfGames === 1 ||
+        this.playerGames === gamesToWin - 1 ||
+        this.aiGames === gamesToWin - 1;
       this.callbacks.onCallout?.({
-        text: winner === 'player' ? '赛点 MATCH POINT' : '对手赛点',
+        text:
+          winner === 'player'
+            ? isDecider
+              ? '赛点 MATCH POINT'
+              : '局点 GAME POINT'
+            : isDecider
+              ? '对手赛点'
+              : '对手局点',
         subtext: reason,
         tone: winner === 'player' ? 'gold' : 'warn',
         durationMs: 1200,
       });
     } else {
+      const gainLabel = bonus > 0 ? `+${1 + bonus} 双倍得分!` : '+1 得分!';
       this.callbacks.onCallout?.({
-        text: winner === 'player' ? '+1 得分!' : '对手 +1',
+        text: winner === 'player' ? gainLabel : '对手 +1',
         subtext: reason,
-        tone: winner === 'player' ? 'good' : 'info',
+        tone: bonus > 0 ? 'gold' : winner === 'player' ? 'good' : 'info',
         durationMs: 950,
       });
     }

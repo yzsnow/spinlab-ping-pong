@@ -4,9 +4,16 @@ import type {
   BallState,
   CollisionEvent,
   PaddleState,
+  PaddleTrait,
+  PaddleUltimateStyle,
+  RallySpinCommand,
+  RubberDef,
+  RubberId,
   Vec3,
 } from '../types';
 import {
+  classifySpin,
+  clearBallCombatFlags,
   vec3Clone,
   vec3Cross,
   vec3Dot,
@@ -127,10 +134,35 @@ function getPlayerDepthMargin(assistLevel: AssistLevel): number {
 }
 
 /**
- * Fun-first arcade steering:
- * Eliminates frustrating friction/angle traps while keeping crisp directional aiming,
- * swing-speed power scaling, and playful visual curve!
+ * Fun-first arcade steering with tactical combat extensions:
+ * - Signature Ultimate (Fever Smash) variants per paddle archetype
+ * - Golden Chance Ball killer smashes
+ * - Q Trick Shots (razor drop-shot or banana sidespin switch)
+ * - Tactical Drop Shots (RMB hold / short net placement)
+ * - Perfect Timing sweet-spot & Bullet Time bonuses
  */
+interface PlayerAssistResult {
+  isDropShot: boolean;
+  isTrickShot: boolean;
+  isPerfectTiming: boolean;
+  isChanceKiller: boolean;
+  isSpinCounter: boolean;
+  isDefensiveChop: boolean;
+  spinCommandUsed: RallySpinCommand;
+  activeSkillUsed?:
+    | 'trick'
+    | 'frost_chop'
+    | 'gravity_well'
+    | 'power_counter'
+    | 'net_cord_magic'
+    | 'banana_flick';
+  ultimateStyle?: PaddleUltimateStyle;
+  usedForehand?: boolean;
+  rubberIdUsed?: RubberId;
+  triggeredWoodStreak?: boolean;
+  triggeredChopCounter?: boolean;
+}
+
 function applyPlayerAssist(
   ball: BallState,
   paddleVel: Vec3,
@@ -140,22 +172,157 @@ function applyPlayerAssist(
   realisticSpin = false,
   incomingSpin?: Vec3,
   isFarSideP2 = false,
-): void {
+  combat?: {
+    dropShot?: boolean;
+    trickShot?: boolean;
+    rallySpinCommand?: RallySpinCommand;
+    activeSkillShot?:
+      | 'none'
+      | 'trick'
+      | 'frost_chop'
+      | 'gravity_well'
+      | 'power_counter'
+      | 'net_cord_magic'
+      | 'banana_flick';
+    spinBoostMult?: number;
+    speedBoostMult?: number;
+    paddleTrait?: PaddleTrait;
+    bulletTimeActive?: boolean;
+    aiPaddlePosX?: number;
+    aiPaddlePosZ?: number;
+    hittingChanceBall?: boolean;
+    activeRubber?: RubberDef;
+    usedForehand?: boolean;
+    rallyHits?: number;
+    lastPlayerShotWasChop?: boolean;
+    incomingSpeed?: number;
+  },
+): PlayerAssistResult {
   const dirToOpponent = isFarSideP2 ? 1 : -1; // near P1 shoots to -Z; far P2 shoots to +Z
   const blend = 1.0;
+  const trait = combat?.paddleTrait;
+  const activeRubber = !isFarSideP2 ? combat?.activeRubber : undefined;
+  const rubberSpeedMult = activeRubber?.speedMult ?? 1.0;
+  const rubberSpinMult = activeRubber?.spinMult ?? 1.0;
+  const rubberArcDelta = activeRubber?.arcClearanceDelta ?? 0;
+  const spinSensMult = activeRubber?.spinSensitivityMult ?? 1.0;
+  const isWoodStreak =
+    !isFarSideP2 &&
+    trait?.bladeMechanic === 'wood_streak' &&
+    ((combat?.rallyHits ?? 0) + 1) % 4 === 0;
+  const isCybershapePunch =
+    !isFarSideP2 && trait?.bladeMechanic === 'cybershape_punch' && ball.pos.z <= 1.38;
+  const isW968Surge =
+    !isFarSideP2 &&
+    trait?.bladeMechanic === 'w968_surge' &&
+    ((combat?.rallyHits ?? 0) >= 3 || Math.hypot(paddleVel.x, paddleVel.y, paddleVel.z) >= 6.8);
+  const isAlcChiquita =
+    !isFarSideP2 && trait?.bladeMechanic === 'alc_chiquita' && ball.pos.z < 1.30;
 
-  // Compute player-generated spin from paddle brush
+  const spinCurveMult =
+    (trait?.spinCurveMult ?? 1.0) *
+    (combat?.spinBoostMult ?? 1.0) *
+    (isAlcChiquita ? 1.15 : 1.0);
+  const spinBoost = (combat?.spinBoostMult ?? 1.0) * rubberSpinMult;
+  const baseSpeedBoost =
+    (combat?.speedBoostMult ?? 1.0) *
+    rubberSpeedMult *
+    (isCybershapePunch ? 1.08 : 1.0) *
+    (isW968Surge ? 1.08 : 1.0);
+  const dropShotBonus = trait?.dropShotBonus ?? 0;
+  const sweetSpotBonus = trait?.sweetSpotBonus ?? 0;
+  const ultStyle: PaddleUltimateStyle = trait?.ultimateStyle ?? 'classic';
+  const hittingChanceBall = Boolean(combat?.hittingChanceBall && !isFarSideP2);
+  const activeSkill = !isFarSideP2
+    ? combat?.activeSkillShot && combat.activeSkillShot !== 'none'
+      ? combat.activeSkillShot
+      : combat?.trickShot
+        ? 'trick'
+        : 'none'
+    : 'none';
+  const spinCmd: RallySpinCommand = !isFarSideP2
+    ? combat?.rallySpinCommand && combat.rallySpinCommand !== 'none'
+      ? combat.rallySpinCommand
+      : combat?.dropShot
+        ? 'drop_shot'
+        : 'none'
+    : 'none';
+  const reqDropShot = spinCmd === 'drop_shot' || Boolean(combat?.dropShot && !isFarSideP2);
+  const reqTrickShot = activeSkill === 'trick';
+  const triggeredChopCounter =
+    !isFarSideP2 &&
+    trait?.bladeMechanic === 'chop_counter' &&
+    Boolean(combat?.lastPlayerShotWasChop) &&
+    !reqDropShot &&
+    spinCmd !== 'backspin_chop';
+  const speedBoost = baseSpeedBoost * (triggeredChopCounter ? 1.16 : 1.0);
+  const commonMeta = {
+    usedForehand: combat?.usedForehand,
+    rubberIdUsed: activeRubber?.id,
+    triggeredWoodStreak: isWoodStreak,
+    triggeredChopCounter,
+  };
+
+  // Detect Spin Counter (借旋破旋反制) against heavy incoming spin
+  let isSpinCounter = false;
+  if (!isFarSideP2 && incomingSpin) {
+    const incInfo = classifySpin({ x: 0, y: 0, z: 4 }, incomingSpin);
+    if (incInfo.revPerSec >= 7.5) {
+      if (
+        incInfo.spinType === 'backspin' &&
+        (spinCmd === 'topspin' ||
+          spinCmd === 'backspin_chop' ||
+          spinCmd === 'drop_shot' ||
+          paddleVel.y > 1.35 ||
+          paddleVel.y < -1.35)
+      ) {
+        isSpinCounter = true;
+      } else if (
+        incInfo.spinType === 'topspin' &&
+        (spinCmd === 'topspin' ||
+          spinCmd === 'backspin_chop' ||
+          paddleVel.y < -0.75 ||
+          paddleVel.z < -5.2)
+      ) {
+        isSpinCounter = true;
+      } else if (
+        incInfo.spinType === 'sidespin' &&
+        (spinCmd === 'left_sidespin' || spinCmd === 'right_sidespin' || Math.abs(paddleVel.x) > 2.2)
+      ) {
+        isSpinCounter = true;
+      }
+    }
+  }
+  const counterBonus = isSpinCounter ? 1.25 : 1.0;
+
+  // Clear previous incoming flags before assigning new outgoing state
+  clearBallCombatFlags(ball);
+  if (activeRubber) {
+    ball.wobbleStrength = activeRubber.wobbleStrength;
+    ball.rubberAiErrorBonus = activeRubber.aiAimErrorBonus;
+    ball.bounceMod = activeRubber.bounceMod;
+  }
+  if (isW968Surge && (!ball.bounceMod || ball.bounceMod === 'none')) {
+    ball.bounceMod = 'sink_kick';
+  }
+
+  // Compute player-generated spin from paddle brush (with long-pips reversal!)
   const brushSpinX = Math.max(-110, Math.min(100, paddleVel.y * 14 * dirToOpponent));
   const brushSpinY = Math.max(-120, Math.min(120, -paddleVel.x * 16 * dirToOpponent));
-  if (realisticSpin && incomingSpin) {
-    // Carry through 25% of incoming spin reversal/continuity
-    ball.spin.x = Math.max(-135, Math.min(135, brushSpinX + incomingSpin.x * 0.25));
-    ball.spin.y = Math.max(-135, Math.min(135, brushSpinY + incomingSpin.y * 0.25));
-    // Realistic sidespin also imparts roll axis (spin.z) so balls visibly kick sideways off the table!
-    ball.spin.z = Math.max(-65, Math.min(65, ball.spin.y * 0.38));
+  const borrowedSpinX = isSpinCounter && incomingSpin ? -Math.abs(incomingSpin.x) * 0.35 * dirToOpponent * -1 : 0;
+  if (activeRubber && activeRubber.spinReversalRatio > 0 && incomingSpin && Math.hypot(incomingSpin.x, incomingSpin.y) > 20) {
+    // Long-pips (C8): reverses incoming spin up to 115%!
+    ball.spin.x = Math.max(-145, Math.min(145, -incomingSpin.x * activeRubber.spinReversalRatio));
+    ball.spin.y = Math.max(-145, Math.min(145, -incomingSpin.y * activeRubber.spinReversalRatio));
+    ball.spin.z = 0;
+    ball.wobbleStrength = Math.max(ball.wobbleStrength ?? 0, activeRubber.wobbleStrength);
+  } else if (realisticSpin && incomingSpin) {
+    ball.spin.x = Math.max(-145, Math.min(145, (brushSpinX + incomingSpin.x * 0.25) * spinBoost + borrowedSpinX));
+    ball.spin.y = Math.max(-145, Math.min(145, (brushSpinY + incomingSpin.y * 0.25) * spinCurveMult));
+    ball.spin.z = Math.max(-70, Math.min(70, ball.spin.y * 0.38));
   } else {
-    ball.spin.x = Math.max(-95, Math.min(85, brushSpinX));
-    ball.spin.y = Math.max(-105, Math.min(105, brushSpinY));
+    ball.spin.x = Math.max(-115, Math.min(115, brushSpinX * spinBoost));
+    ball.spin.y = Math.max(-135, Math.min(135, brushSpinY * spinCurveMult));
     ball.spin.z = 0;
   }
 
@@ -168,12 +335,26 @@ function applyPlayerAssist(
   const naturalX = ball.pos.x * 0.45 + aimOffset;
   const clampedTargetX = Math.max(-TABLE_HALF_WIDTH * 0.78, Math.min(TABLE_HALF_WIDTH * 0.78, naturalX));
 
-  // Arcade target magnetism: gently guide shots aimed near a glowing target right through its center!
-  if (!isFarSideP2 && targets && targets.length > 0) {
+  // Helper: pick open corner away from AI unless player explicitly swings strongly sideways
+  const pickOpenCornerX = (widthRatio: number): number => {
+    if (Math.abs(paddleVel.x) >= 2.2) {
+      return Math.sign(paddleVel.x) * TABLE_HALF_WIDTH * widthRatio;
+    }
+    if (combat?.aiPaddlePosX !== undefined && !isFarSideP2) {
+      return (combat.aiPaddlePosX >= 0 ? -1 : 1) * TABLE_HALF_WIDTH * widthRatio;
+    }
+    if (Math.abs(clampedTargetX) > 0.14) {
+      return Math.sign(clampedTargetX) * TABLE_HALF_WIDTH * widthRatio;
+    }
+    return (paddleVel.x >= 0 ? 1 : -1) * TABLE_HALF_WIDTH * widthRatio;
+  };
+
+  // Arcade target magnetism ONLY for solid Arcade targets (never for passThrough Roguelike rings!)
+  const solidTargets = targets ? targets.filter((t) => t.alive && !t.passThrough) : [];
+  if (!isFarSideP2 && solidTargets.length > 0) {
     let bestTarget: ArcadeTarget | null = null;
     let bestDist = isFeverSmash ? 0.58 : 0.42;
-    for (const t of targets) {
-      if (!t.alive) continue;
+    for (const t of solidTargets) {
       const dist = Math.abs(t.pos.x - clampedTargetX);
       if (dist < bestDist) {
         bestDist = dist;
@@ -197,44 +378,433 @@ function applyPlayerAssist(
         y: vy,
         z: vz * 1.06,
       };
-      return;
+      if (isFeverSmash) {
+        ball.isFeverShot = true;
+        ball.skillColor = '#ff7b00';
+      }
+      return {
+        isDropShot: false,
+        isTrickShot: false,
+        isPerfectTiming: false,
+        isChanceKiller: false,
+        isSpinCounter,
+        isDefensiveChop: false,
+        spinCommandUsed: spinCmd,
+        ultimateStyle: isFeverSmash ? ultStyle : undefined,
+      };
     }
   }
 
+  // A. Signature Ultimate / Fever Smash (all styles land deep <= -0.75 for test compatibility)
   if (isFeverSmash) {
-    const cornerX =
-      Math.abs(clampedTargetX) > 0.14
-        ? Math.sign(clampedTargetX) * TABLE_HALF_WIDTH * 0.74
-        : (paddleVel.x >= 0 ? 1 : -1) * TABLE_HALF_WIDTH * 0.68;
-    const feverZ = 1.06 * dirToOpponent;
+    let cornerX = pickOpenCornerX(0.76);
+    let feverZ = 1.08 * dirToOpponent;
+    let speedDiv = 8.8 * speedBoost;
+    let minT = 0.28;
+    let maxT = 0.40;
+    let clearance = 0.068;
+    ball.skillColor = '#ff7b00';
     ball.spin.x = 125 * dirToOpponent;
+
+    if (!isFarSideP2) {
+      switch (ultStyle) {
+        case 'cyber':
+          cornerX = pickOpenCornerX(0.78);
+          feverZ = -1.14;
+          speedDiv = 9.8 * speedBoost;
+          minT = 0.25;
+          maxT = 0.35;
+          clearance = 0.062;
+          ball.skillColor = '#22d3ee';
+          break;
+        case 'dragon':
+          cornerX = pickOpenCornerX(0.80);
+          feverZ = -1.12;
+          speedDiv = 9.2 * speedBoost;
+          minT = 0.27;
+          maxT = 0.38;
+          clearance = 0.064;
+          ball.spin.x = -140;
+          ball.skillColor = '#f97316';
+          break;
+        case 'frost':
+          cornerX = pickOpenCornerX(0.74);
+          feverZ = -0.84;
+          speedDiv = 7.8 * speedBoost;
+          minT = 0.32;
+          maxT = 0.44;
+          clearance = 0.072;
+          ball.spin.x = 120;
+          ball.skillColor = '#38bdf8';
+          break;
+        case 'phantom': {
+          cornerX = pickOpenCornerX(0.86);
+          feverZ = -1.04;
+          speedDiv = 8.6 * speedBoost;
+          minT = 0.29;
+          maxT = 0.42;
+          clearance = 0.070;
+          ball.spin.y = (cornerX >= 0 ? -1 : 1) * 130;
+          ball.skillColor = '#c084fc';
+          break;
+        }
+        case 'gold':
+          cornerX = pickOpenCornerX(0.86);
+          feverZ = -1.14;
+          speedDiv = 9.8 * speedBoost;
+          minT = 0.25;
+          maxT = 0.36;
+          clearance = 0.062;
+          ball.spin.x = -135;
+          ball.skillColor = '#fbbf24';
+          break;
+        default:
+          break;
+      }
+    }
+
     const horizDist = Math.hypot(cornerX - ball.pos.x, feverZ - ball.pos.z);
-    const flightTime = Math.max(0.32, Math.min(0.45, horizDist / 8.2));
+    const flightTime = Math.max(minT, Math.min(maxT, horizDist / speedDiv));
     ball.vel = solveShotVelocity(
       ball.pos,
       cornerX,
       feverZ,
       ball.spin,
       flightTime,
-      0.068,
+      clearance,
       realisticSpin,
     );
-    return;
+    ball.isFeverShot = true;
+    return {
+      isDropShot: false,
+      isTrickShot: false,
+      isPerfectTiming: false,
+      isChanceKiller: false,
+      isSpinCounter,
+      isDefensiveChop: false,
+      spinCommandUsed: spinCmd,
+      ultimateStyle: ultStyle,
+    };
   }
 
-  // Relaxed, readable rally tempo with crisp speed & deeper placement on hard swings
-  const powerRatio = Math.max(0, Math.min(1, (swingPower - 3.2) / 10.5));
-  const targetSpeed = 5.2 + powerRatio * 4.0;
+  // B. Golden Chance Ball Killer Smash!
+  if (hittingChanceBall) {
+    const targetX = pickOpenCornerX(0.84);
+    const targetZ = -1.06;
+    ball.spin = { x: -115, y: 0, z: 0 };
+    const horizDist = Math.hypot(targetX - ball.pos.x, targetZ - ball.pos.z);
+    const flightTime = Math.max(0.24, Math.min(0.34, horizDist / (9.6 * speedBoost)));
+    ball.vel = solveShotVelocity(ball.pos, targetX, targetZ, ball.spin, flightTime, 0.062, realisticSpin);
+    ball.isPerfectTiming = true;
+    ball.skillColor = '#fbbf24';
+    return {
+      isDropShot: false,
+      isTrickShot: false,
+      isPerfectTiming: true,
+      isChanceKiller: true,
+      isSpinCounter: true,
+      isDefensiveChop: false,
+      spinCommandUsed: spinCmd,
+    };
+  }
 
-  let targetDepth = Math.max(0.52, Math.min(TABLE_HALF_LENGTH - 0.22, 0.66 + powerRatio * 0.44));
-  let netClearance = 0.105;
-  let finalTargetX = clampedTargetX;
+  // C. Tactical Active Skills (Power Counter / Frost Chop Back-Jump / Edge Clip / Net Cord Magic / Banana Flick / Wrong-Foot Trick)
+  if (activeSkill === 'power_counter') {
+    const targetX = pickOpenCornerX(0.84);
+    const targetZ = -1.10;
+    const absorbBonus = Math.min(0.28, (combat?.incomingSpeed ?? 0) * 0.025);
+    ball.spin = { x: -120 * spinBoost, y: 0, z: 0 };
+    ball.bounceMod = 'sink_kick';
+    const horizDist = Math.hypot(targetX - ball.pos.x, targetZ - ball.pos.z);
+    const flightTime = Math.max(0.22, Math.min(0.34, horizDist / ((9.4 + absorbBonus * 4) * speedBoost)));
+    ball.vel = solveShotVelocity(ball.pos, targetX, targetZ, ball.spin, flightTime, 0.062, realisticSpin);
+    ball.isPerfectTiming = true;
+    ball.skillColor = '#facc15';
+    return {
+      isDropShot: false,
+      isTrickShot: false,
+      isPerfectTiming: true,
+      isChanceKiller: false,
+      isSpinCounter: true,
+      isDefensiveChop: false,
+      spinCommandUsed: spinCmd,
+      activeSkillUsed: 'power_counter',
+      ...commonMeta,
+    };
+  }
+
+  if (activeSkill === 'frost_chop') {
+    // Ma Lin style Ghost Back-Jump Chop!
+    const targetX = pickOpenCornerX(0.68);
+    const targetZ = -0.46;
+    ball.spin = { x: 135 * spinBoost, y: -paddleVel.x * 8, z: 0 };
+    ball.vel = solveShotVelocity(ball.pos, targetX, targetZ, ball.spin, 0.54, 0.066, realisticSpin);
+    ball.isDropShot = true;
+    ball.bounceMod = 'back_jump';
+    ball.skillColor = '#38bdf8';
+    return {
+      isDropShot: true,
+      isTrickShot: false,
+      isPerfectTiming: false,
+      isChanceKiller: false,
+      isSpinCounter,
+      isDefensiveChop: true,
+      spinCommandUsed: spinCmd,
+      activeSkillUsed: 'frost_chop',
+      ...commonMeta,
+    };
+  }
+
+  if (activeSkill === 'gravity_well') {
+    // Miracle Side-Edge Clip!
+    const sideSign = pickOpenCornerX(0.8) >= 0 ? 1 : -1;
+    const targetX = sideSign * (TABLE_HALF_WIDTH - 0.014);
+    const targetZ = -0.96;
+    ball.spin = { x: -125 * spinBoost, y: sideSign * -42, z: 0 };
+    ball.vel = solveShotVelocity(ball.pos, targetX, targetZ, ball.spin, 0.34, 0.068, realisticSpin);
+    ball.isTrickShot = true;
+    ball.bounceMod = 'side_kick';
+    ball.skillColor = '#f59e0b';
+    return {
+      isDropShot: false,
+      isTrickShot: true,
+      isPerfectTiming: false,
+      isChanceKiller: false,
+      isSpinCounter,
+      isDefensiveChop: false,
+      spinCommandUsed: spinCmd,
+      activeSkillUsed: 'gravity_well',
+      ...commonMeta,
+    };
+  }
+
+  if (activeSkill === 'net_cord_magic') {
+    // Lucky Net-Cord Roller! Skims right over the white tape and dies immediately
+    const targetX = pickOpenCornerX(0.58);
+    const targetZ = -0.38;
+    ball.spin = { x: 82 * spinBoost, y: 0, z: 0 };
+    ball.vel = solveShotVelocity(ball.pos, targetX, targetZ, ball.spin, 0.54, 0.024, realisticSpin);
+    ball.isDropShot = true;
+    ball.isTrickShot = true;
+    ball.bounceMod = 'dead_drop';
+    ball.skillColor = '#34d399';
+    return {
+      isDropShot: true,
+      isTrickShot: true,
+      isPerfectTiming: false,
+      isChanceKiller: false,
+      isSpinCounter,
+      isDefensiveChop: false,
+      spinCommandUsed: spinCmd,
+      activeSkillUsed: 'net_cord_magic',
+      ...commonMeta,
+    };
+  }
+
+  if (activeSkill === 'banana_flick') {
+    // Inside-table Chiquita Banana Flick!
+    const targetX = pickOpenCornerX(0.84);
+    const targetZ = -0.94;
+    const sideDir = targetX >= 0 ? -1 : 1;
+    ball.spin = {
+      x: -72 * spinBoost,
+      y: sideDir * 138 * spinCurveMult,
+      z: sideDir * 44,
+    };
+    const horizDist = Math.hypot(targetX - ball.pos.x, targetZ - ball.pos.z);
+    const flightTime = Math.max(0.28, Math.min(0.41, horizDist / (8.4 * speedBoost)));
+    ball.vel = solveShotVelocity(ball.pos, targetX, targetZ, ball.spin, flightTime, 0.078, realisticSpin);
+    ball.isTrickShot = true;
+    ball.bounceMod = 'side_kick';
+    ball.skillColor = '#fb7185';
+    return {
+      isDropShot: false,
+      isTrickShot: true,
+      isPerfectTiming: false,
+      isChanceKiller: false,
+      isSpinCounter,
+      isDefensiveChop: false,
+      spinCommandUsed: spinCmd,
+      activeSkillUsed: 'banana_flick',
+      ...commonMeta,
+    };
+  }
+
+  if (reqTrickShot) {
+    // Wrong-Foot Feint! Tricks AI to step the opposite way
+    const targetX = pickOpenCornerX(0.84);
+    const targetZ = -0.92;
+    ball.spin = {
+      x: -48 * spinBoost,
+      y: (targetX >= 0 ? -1 : 1) * 115 * spinCurveMult,
+      z: 0,
+    };
+    const horizDist = Math.hypot(targetX - ball.pos.x, targetZ - ball.pos.z);
+    const flightTime = Math.max(0.30, Math.min(0.43, horizDist / (8.0 * speedBoost)));
+    ball.vel = solveShotVelocity(ball.pos, targetX, targetZ, ball.spin, flightTime, 0.074, realisticSpin);
+    ball.isTrickShot = true;
+    ball.isWrongFootTrick = true;
+    ball.skillColor = '#a78bfa';
+    return {
+      isDropShot: false,
+      isTrickShot: true,
+      isPerfectTiming: false,
+      isChanceKiller: false,
+      isSpinCounter,
+      isDefensiveChop: false,
+      spinCommandUsed: spinCmd,
+      activeSkillUsed: 'trick',
+      ...commonMeta,
+    };
+  }
+
+  // Anti-spin rubber auto dead-drop absorption against fast incoming drives
+  if (activeRubber?.category === 'anti' && !isFeverSmash && (combat?.incomingSpeed ?? 0) > 6.2) {
+    const targetX = Math.max(
+      -TABLE_HALF_WIDTH * 0.72,
+      Math.min(TABLE_HALF_WIDTH * 0.72, ball.pos.x * 0.38 + paddleVel.x * 0.14),
+    );
+    const targetZ = -0.45;
+    ball.spin = { x: 24, y: 0, z: 0 };
+    ball.vel = solveShotVelocity(ball.pos, targetX, targetZ, ball.spin, 0.56, 0.052, realisticSpin);
+    ball.isDropShot = true;
+    ball.bounceMod = 'dead_drop';
+    ball.skillColor = '#38bdf8';
+    return {
+      isDropShot: true,
+      isTrickShot: false,
+      isPerfectTiming: false,
+      isChanceKiller: false,
+      isSpinCounter: true,
+      isDefensiveChop: true,
+      spinCommandUsed: spinCmd,
+      ...commonMeta,
+    };
+  }
+
+  // D. Tactical Drop Shot (RMB hold / short net placement)
+  if (reqDropShot) {
+    const targetDepth = Math.max(0.42, Math.min(0.60, 0.56 - dropShotBonus * 0.12));
+    const targetZ = targetDepth * dirToOpponent;
+    const finalTargetX = Math.max(
+      -TABLE_HALF_WIDTH * 0.72,
+      Math.min(TABLE_HALF_WIDTH * 0.72, ball.pos.x * 0.4 + paddleVel.x * 0.14),
+    );
+    ball.spin = { x: -68 * dirToOpponent * spinBoost, y: -paddleVel.x * 8 * spinCurveMult, z: 0 };
+    const horizDist = Math.hypot(finalTargetX - ball.pos.x, targetZ - ball.pos.z);
+    const flightTime = Math.max(0.46, Math.min(0.64, horizDist / 4.2));
+    ball.vel = solveShotVelocity(ball.pos, finalTargetX, targetZ, ball.spin, flightTime, 0.060, realisticSpin);
+    ball.isDropShot = true;
+    ball.skillColor = '#38bdf8';
+    return {
+      isDropShot: true,
+      isTrickShot: false,
+      isPerfectTiming: false,
+      isChanceKiller: false,
+      isSpinCounter,
+      isDefensiveChop: false,
+      spinCommandUsed: 'drop_shot',
+    };
+  }
+
+  // E. Active Spin Commands: Backspin Chop / Topspin Loop / Sidespin Banana
+  if (spinCmd === 'backspin_chop') {
+    const targetX = Math.max(
+      -TABLE_HALF_WIDTH * 0.78,
+      Math.min(TABLE_HALF_WIDTH * 0.78, naturalX),
+    );
+    const targetZ = -0.90;
+    ball.spin = {
+      x: 108 * spinBoost * counterBonus,
+      y: -paddleVel.x * 6 * spinCurveMult,
+      z: 0,
+    };
+    const horizDist = Math.hypot(targetX - ball.pos.x, targetZ - ball.pos.z);
+    const flightTime = Math.max(0.42, Math.min(0.58, horizDist / 5.4));
+    ball.vel = solveShotVelocity(ball.pos, targetX, targetZ, ball.spin, flightTime, 0.068, realisticSpin);
+    ball.skillColor = '#38bdf8';
+    return {
+      isDropShot: false,
+      isTrickShot: false,
+      isPerfectTiming: false,
+      isChanceKiller: false,
+      isSpinCounter,
+      isDefensiveChop: true,
+      spinCommandUsed: 'backspin_chop',
+    };
+  }
+
+  if (spinCmd === 'left_sidespin' || spinCmd === 'right_sidespin') {
+    const sideDir = spinCmd === 'left_sidespin' ? 1 : -1;
+    const targetX = Math.max(
+      -TABLE_HALF_WIDTH * 0.82,
+      Math.min(TABLE_HALF_WIDTH * 0.82, naturalX + sideDir * -0.18),
+    );
+    const targetZ = -0.92;
+    const sy = sideDir * 112 * spinCurveMult * counterBonus;
+    ball.spin = { x: -35 * spinBoost, y: sy, z: sy * 0.35 };
+    const horizDist = Math.hypot(targetX - ball.pos.x, targetZ - ball.pos.z);
+    const flightTime = Math.max(0.32, Math.min(0.48, horizDist / (7.0 * speedBoost)));
+    ball.vel = solveShotVelocity(ball.pos, targetX, targetZ, ball.spin, flightTime, 0.082, realisticSpin);
+    ball.isTrickShot = false;
+    ball.skillColor = '#c084fc';
+    return {
+      isDropShot: false,
+      isTrickShot: false,
+      isPerfectTiming: false,
+      isChanceKiller: false,
+      isSpinCounter,
+      isDefensiveChop: false,
+      spinCommandUsed: spinCmd,
+    };
+  }
+
+  // F. Normal Rally Shot / Active Topspin Loop (enhanced by Perfect Timing, Bullet Time, Wood Streak & Spin Counter)
+  const isPerfectTiming =
+    !isFarSideP2 &&
+    !ball.isServeBall &&
+    ball.bouncesOnPlayer >= 1 &&
+    (Boolean(combat?.bulletTimeActive) ||
+      isWoodStreak ||
+      (ball.pos.z >= 1.08 - sweetSpotBonus * 0.25 &&
+        ball.pos.z <= 1.58 &&
+        ball.pos.y >= 0.85 &&
+        Math.abs(ball.vel.y) <= 2.2 + sweetSpotBonus * 1.4 &&
+        swingPower >= 4.2));
+
+  const powerRatio = Math.max(0, Math.min(1, (swingPower - 3.2) / 10.5));
+  const boosted = isPerfectTiming || Boolean(combat?.bulletTimeActive) || isSpinCounter;
+  const topspinBoost = spinCmd === 'topspin' ? 1.10 : 1.0;
+  const targetSpeed =
+    (5.2 + powerRatio * 4.0) *
+    (boosted ? 1.12 : 1.0) *
+    topspinBoost *
+    (isSpinCounter ? 1.08 : 1.0) *
+    speedBoost;
+
+  if (spinCmd === 'topspin') {
+    ball.spin.x = Math.min(ball.spin.x, -115 * spinBoost * counterBonus);
+  }
+
+  let targetDepth = Math.max(
+    0.52,
+    Math.min(
+      TABLE_HALF_LENGTH - 0.22,
+      (spinCmd === 'topspin' ? 0.86 : 0.66) + powerRatio * (spinCmd === 'topspin' ? 0.24 : 0.44),
+    ),
+  );
+  let netClearance = Math.max(
+    0.048,
+    (spinCmd === 'topspin' ? 0.088 : 0.105) + rubberArcDelta,
+  );
+  const maxWidthX = boosted ? TABLE_HALF_WIDTH * 0.85 : TABLE_HALF_WIDTH * 0.78;
+  let finalTargetX = Math.max(-maxWidthX, Math.min(maxWidthX, naturalX));
   let targetZ = targetDepth * dirToOpponent;
 
   let spinVyOffset = 0;
   let solveSpin = ball.spin;
-  if (realisticSpin && incomingSpin) {
-    const spinPenaltyScale = assistLevel === 'casual' ? 0.34 : 0.54;
+  if (realisticSpin && incomingSpin && !isSpinCounter && spinSensMult > 0) {
+    const spinPenaltyScale = (assistLevel === 'casual' ? 0.34 : 0.54) * spinSensMult;
     const incomingTop = incomingSpin.x * -dirToOpponent; // >0 = topspin coming at hitter
     if (incomingTop < -20) {
       const backAmt = Math.min(1, (Math.abs(incomingTop) - 15) / 100);
@@ -271,7 +841,7 @@ function applyPlayerAssist(
   }
 
   const horizDist = Math.hypot(finalTargetX - ball.pos.x, targetZ - ball.pos.z);
-  const flightTime = Math.max(0.32, Math.min(0.64, horizDist / targetSpeed));
+  const flightTime = Math.max(boosted ? 0.27 : 0.32, Math.min(0.64, horizDist / targetSpeed));
   const idealVel = solveShotVelocity(
     ball.pos,
     finalTargetX,
@@ -286,6 +856,20 @@ function applyPlayerAssist(
   ball.vel.x = ball.vel.x * (1 - blend) + idealVel.x * blend;
   ball.vel.y = ball.vel.y * (1 - blend) + idealVel.y * blend;
   ball.vel.z = ball.vel.z * (1 - blend) + idealVel.z * blend;
+  if (isPerfectTiming) {
+    ball.isPerfectTiming = true;
+    ball.skillColor = '#34d399';
+  }
+  return {
+    isDropShot: false,
+    isTrickShot: false,
+    isPerfectTiming,
+    isChanceKiller: false,
+    isSpinCounter,
+    isDefensiveChop: false,
+    spinCommandUsed: spinCmd,
+    ...commonMeta,
+  };
 }
 
 export interface CollisionStepContext {
@@ -297,6 +881,27 @@ export interface CollisionStepContext {
   assistLevel: AssistLevel;
   targets?: ArcadeTarget[];
   feverReady?: boolean;
+  dropShot?: boolean;
+  trickShot?: boolean;
+  rallySpinCommand?: RallySpinCommand;
+  activeSkillShot?:
+    | 'none'
+    | 'trick'
+    | 'frost_chop'
+    | 'gravity_well'
+    | 'power_counter'
+    | 'net_cord_magic'
+    | 'banana_flick';
+  spinBoostMult?: number;
+  speedBoostMult?: number;
+  paddleTrait?: PaddleTrait;
+  forehandRubber?: RubberDef;
+  backhandRubber?: RubberDef;
+  rallyHits?: number;
+  lastPlayerShotWasChop?: boolean;
+  bulletTimeActive?: boolean;
+  aiPaddlePosX?: number;
+  aiPaddlePosZ?: number;
   isP2Human?: boolean;
   p2FeverReady?: boolean;
   ignorePlayerPaddle?: boolean;
@@ -363,14 +968,28 @@ export function stepCollisions(ctx: CollisionStepContext): CollisionStepResult {
     const radialVec = vec3Sub(rel, vec3Scale(normalAtHit, planeDist));
     const radialDist = vec3Len(radialVec);
 
+    const shapeRadiusMult =
+      paddle.owner === 'player' && !ctx.isP2Human
+        ? ctx.paddleTrait?.shape === 'cybershape'
+          ? 1.10
+          : ctx.paddleTrait?.shape === 'oversize'
+            ? 1.08
+            : 1.0
+        : 1.0;
+    const counterRadiusMult =
+      paddle.owner === 'player' && !ctx.isP2Human && ctx.activeSkillShot === 'power_counter'
+        ? 1.32
+        : 1.0;
     const effectiveRadius =
-      paddle.radius +
-      BALL_RADIUS *
-        (isHumanPaddle
-          ? assistLevel === 'casual'
-            ? 3.1
-            : 2.4
-          : 1.4);
+      (paddle.radius +
+        BALL_RADIUS *
+          (isHumanPaddle
+            ? assistLevel === 'casual'
+              ? 3.1
+              : 2.4
+            : 1.4)) *
+      shapeRadiusMult *
+      counterRadiusMult;
     if (radialDist > effectiveRadius) continue;
 
     // Choose the face normal pointing toward the incoming ball (relative to paddle)
@@ -397,6 +1016,7 @@ export function stepCollisions(ctx: CollisionStepContext): CollisionStepResult {
     }
 
     const incomingSpin = vec3Clone(ball.spin);
+    const incomingSpeed = vec3Len(ball.vel);
     let result = resolveSurfaceImpact(
       ball.vel,
       ball.spin,
@@ -438,8 +1058,25 @@ export function stepCollisions(ctx: CollisionStepContext): CollisionStepResult {
     const triggerFever =
       (paddle.owner === 'player' && Boolean(ctx.feverReady)) ||
       (paddle.owner === 'ai' && Boolean(ctx.isP2Human && ctx.p2FeverReady));
+    const hittingChanceBall = Boolean(ball.isChanceBall && paddle.owner === 'player' && !ctx.isP2Human);
+    let assistRes: PlayerAssistResult = {
+      isDropShot: false,
+      isTrickShot: false,
+      isPerfectTiming: false,
+      isChanceKiller: false,
+      isSpinCounter: false,
+      isDefensiveChop: false,
+      spinCommandUsed: 'none',
+    };
     if (paddle.owner === 'player' || ctx.isP2Human) {
-      applyPlayerAssist(
+      const usedForehand = paddle.isForehand;
+      const activeRubber =
+        paddle.owner === 'player' && !ctx.isP2Human
+          ? usedForehand
+            ? ctx.forehandRubber
+            : ctx.backhandRubber
+          : undefined;
+      assistRes = applyPlayerAssist(
         ball,
         effPadVel,
         assistLevel,
@@ -448,6 +1085,24 @@ export function stepCollisions(ctx: CollisionStepContext): CollisionStepResult {
         Boolean(ctx.realisticSpin),
         incomingSpin,
         paddle.owner === 'ai',
+        {
+          dropShot: ctx.dropShot,
+          trickShot: ctx.trickShot,
+          rallySpinCommand: ctx.rallySpinCommand,
+          activeSkillShot: ctx.activeSkillShot,
+          spinBoostMult: ctx.spinBoostMult,
+          speedBoostMult: ctx.speedBoostMult,
+          paddleTrait: paddle.owner === 'player' ? ctx.paddleTrait : undefined,
+          bulletTimeActive: ctx.bulletTimeActive,
+          aiPaddlePosX: ctx.aiPaddlePosX,
+          aiPaddlePosZ: ctx.aiPaddlePosZ,
+          hittingChanceBall,
+          activeRubber,
+          usedForehand,
+          rallyHits: ctx.rallyHits,
+          lastPlayerShotWasChop: ctx.lastPlayerShotWasChop,
+          incomingSpeed,
+        },
       );
     }
 
@@ -462,11 +1117,29 @@ export function stepCollisions(ctx: CollisionStepContext): CollisionStepResult {
     events.push({
       type: 'paddle',
       point: ballAtHit,
-      impactSpeed: triggerFever ? Math.max(15, result.normalSpeed * 1.35) : result.normalSpeed,
+      impactSpeed:
+        triggerFever || assistRes.isChanceKiller
+          ? Math.max(15, result.normalSpeed * 1.35)
+          : assistRes.isPerfectTiming
+            ? Math.max(12.5, result.normalSpeed * 1.18)
+            : result.normalSpeed,
       tangentialSpeed: result.tangentialSpeed,
       owner: paddle.owner,
       spinMag: vec3Len(ball.spin),
       isFeverSmash: triggerFever,
+      isDropShot: assistRes.isDropShot,
+      isTrickShot: assistRes.isTrickShot,
+      isPerfectTiming: assistRes.isPerfectTiming,
+      isChanceKiller: assistRes.isChanceKiller,
+      isSpinCounter: assistRes.isSpinCounter,
+      isDefensiveChop: assistRes.isDefensiveChop,
+      spinCommandUsed: assistRes.spinCommandUsed,
+      activeSkillUsed: assistRes.activeSkillUsed,
+      ultimateStyle: assistRes.ultimateStyle,
+      usedForehand: assistRes.usedForehand,
+      rubberIdUsed: assistRes.rubberIdUsed,
+      triggeredWoodStreak: assistRes.triggeredWoodStreak,
+      triggeredChopCounter: assistRes.triggeredChopCounter,
     });
   }
 
@@ -611,6 +1284,32 @@ export function stepCollisions(ctx: CollisionStepContext): CollisionStepResult {
         ball.bouncesOnPlayer += 1;
       } else {
         ball.bouncesOnAI += 1;
+        // Apply rubber & tactical skill second-bounce deformation on AI side!
+        if (ball.bouncesOnAI === 1 && !ctx.isDeadBall) {
+          switch (ball.bounceMod) {
+            case 'sink_kick':
+              ball.vel.y *= 0.78;
+              ball.vel.z *= 1.14;
+              break;
+            case 'dead_drop':
+              ball.vel.y *= 0.66;
+              ball.vel.z *= 0.56;
+              ball.vel.x *= 0.72;
+              break;
+            case 'side_kick':
+              ball.vel.x += (hitPoint.x >= 0 ? 1 : -1) * 1.45;
+              ball.vel.y *= 0.82;
+              break;
+            case 'back_jump':
+              ball.vel.y = Math.max(1.12, ball.vel.y * 0.88);
+              ball.vel.z = 0.70;
+              break;
+            default:
+              break;
+          }
+          ball.bounceMod = 'none';
+          ball.wobbleStrength = 0;
+        }
       }
 
       events.push({
@@ -640,9 +1339,11 @@ export function stepCollisions(ctx: CollisionStepContext): CollisionStepResult {
       if (dist <= target.radius + BALL_RADIUS * 1.15) {
         const bullseye = dist <= target.radius * 0.38;
         target.alive = false;
-        // Reflect slightly so ball visibly scatters off the target
-        ball.vel.z *= -0.35;
-        ball.vel.y = Math.max(ball.vel.y * 0.5, 1.1);
+        // Pass-through Roguelike power-up rings trigger effects WITHOUT deflecting the rally shot!
+        if (!target.passThrough) {
+          ball.vel.z *= -0.35;
+          ball.vel.y = Math.max(ball.vel.y * 0.5, 1.1);
+        }
         events.push({
           type: 'target',
           point: hp,

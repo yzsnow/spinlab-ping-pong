@@ -1,5 +1,6 @@
 import type {
   AchievementDef,
+  ArmedSkillId,
   BallState,
   CalloutEvent,
   CameraViewId,
@@ -10,25 +11,42 @@ import type {
   HudSnapshot,
   MatchResultSummary,
   PaddleSkinId,
+  PaddleTrait,
   PracticeConfig,
+  RoguePerkId,
+  RubberId,
   ShotTelemetry,
+  SkillLoadout,
   SpinPreset,
   TableThemeId,
+  TacticalSkillDef,
   TournamentStage,
   TrackingStatus,
   VersusConfig,
 } from '../types';
 import { DEFAULT_SETTINGS } from '../types';
-import { classifySpin, createBallState, integrateBallRK4, vec3Clone, vec3Lerp } from '../physics/BallPhysics';
+import {
+  applyAirWobble,
+  classifySpin,
+  createBallState,
+  integrateBallRK4,
+  vec3Clone,
+  vec3Lerp,
+} from '../physics/BallPhysics';
 import { FIXED_DT } from '../physics/constants';
 import { stepCollisions } from '../physics/Collision';
-import { predictInterceptAtZ, predictTableLanding } from '../physics/TrajectoryPredictor';
+import {
+  predictInterceptAtZ,
+  predictTableLanding,
+  solveShotVelocity,
+} from '../physics/TrajectoryPredictor';
 import { HandTracker } from '../input/HandTracker';
 import { PaddleController } from '../input/PaddleController';
 import { AIOpponent } from './AIOpponent';
 import { MatchMode } from './MatchMode';
 import { ArcadeMode } from './ArcadeMode';
 import { PracticeMode } from './PracticeMode';
+import { RoguelikeMode } from './RoguelikeMode';
 import { ReplayManager } from './ReplayManager';
 import { TUTORIAL_LESSONS, TutorialMode } from './TutorialMode';
 import { CAMERA_VIEW_PRESETS, SceneManager } from '../render/SceneManager';
@@ -38,7 +56,15 @@ import { EffectsManager } from '../render/EffectsManager';
 import { RefereeVisuals } from '../render/RefereeVisuals';
 import { SoundEngine } from '../audio/SoundEngine';
 import { RefereeVoice } from '../audio/RefereeVoice';
-import { getPaddleSkin, getTableTheme, getTournamentStage } from '../progression/catalog';
+import {
+  getPaddleSkin,
+  getRubberSheet,
+  getSpinStyleWeakness,
+  getTableTheme,
+  getTacticalSkill,
+  getTournamentStage,
+  getUltimateSkill,
+} from '../progression/catalog';
 import { PlayerProfileManager } from '../progression/PlayerProfile';
 
 const SETTINGS_STORAGE_KEY = 'spinlab_pp_settings_v3';
@@ -48,6 +74,7 @@ export interface EngineCallbacks {
   onCallout: (event: CalloutEvent) => void;
   onSettingsChange: (settings: GameSettings) => void;
   onResultSummary: (summary: MatchResultSummary) => void;
+  onRogueDraftOpen?: () => void;
   onCloseResult?: () => void;
   onTogglePause?: () => void;
 }
@@ -60,9 +87,23 @@ export class GameEngine {
   public readonly profile = new PlayerProfileManager();
 
   private activeTourStage: TournamentStage | null = null;
-  private versusConfig: VersusConfig = { targetPoints: 11, leftSideControl: 'mouse' };
+  private lastPlayedTourStageNum = 1;
+  private pendingNextTourStage: number | null = null;
+  private matchOverGraceTimer = 0;
+  private versusConfig: VersusConfig = { targetPoints: 11, bestOfGames: 3, leftSideControl: 'mouse' };
   private feverEnergy = 0; // P1 0..100
   private p2FeverEnergy = 0; // P2 0..100 (versus mode)
+  private armedSkill: ArmedSkillId = 'none';
+  private armedSkillTimer = 0;
+  private armedSkillCost = 35;
+  private bulletTimeRemaining = 0;
+  private bulletTimeDuration = 2.2;
+  private shieldCharges = 0;
+  private shieldTimer = 0; // 0 = no time limit (used by roguelike start_shield perk)
+  private shieldPermanent = false;
+  private powerCounterTimer = 0;
+  private isTwiddled = false;
+  private lastPlayerShotWasChop = false;
   private sessionMaxSpeedKmh = 0;
   private sessionMaxSpinRev = 0;
   private pendingResultSummary: MatchResultSummary | null = null;
@@ -84,6 +125,7 @@ export class GameEngine {
   private matchMode: MatchMode;
   private arcadeMode: ArcadeMode;
   private practiceMode: PracticeMode;
+  private rogueMode = new RoguelikeMode();
   private replayManager = new ReplayManager();
   private tutorialMode = new TutorialMode();
   private tutorialFeedActive = false;
@@ -137,7 +179,7 @@ export class GameEngine {
     this.effects = new EffectsManager(this.sceneManager.scene);
 
     const profData = this.profile.getData();
-    this.playerPaddleVis.applySkin(getPaddleSkin(profData.equippedPaddle));
+    this.syncPlayerEquipmentVisuals(profData);
     this.sceneManager.applyTableTheme(getTableTheme(profData.equippedTheme));
 
     this.handTracker = new HandTracker((status) => {
@@ -179,9 +221,57 @@ export class GameEngine {
         }
         this.callbacks.onCallout(ev);
       },
+      onTryPlayerShieldSave: () => {
+        if (this.shieldCharges <= 0) return false;
+        this.shieldCharges -= 1;
+        if (this.shieldCharges === 0) {
+          this.shieldTimer = 0;
+          this.shieldPermanent = false;
+        }
+        // Miracle lob save: pops a towering defensive lob right back over the net to AI baseline!
+        const startPos = { x: Math.max(-0.5, Math.min(0.5, this.ball.pos.x)), y: 0.92, z: 1.48 };
+        const lobSpin = { x: 20, y: 0, z: 0 };
+        this.ball.pos = { ...startPos };
+        this.ball.vel = solveShotVelocity(
+          startPos,
+          (Math.random() - 0.5) * 0.45,
+          -1.02,
+          lobSpin,
+          0.95,
+          0.38,
+          this.getEffectiveRealisticSpin(),
+        );
+        this.ball.spin = lobSpin;
+        this.ball.active = true;
+        this.ball.resting = false;
+        this.ball.bouncesOnPlayer = 0;
+        this.ball.bouncesOnAI = 0;
+        this.ball.hitNet = false;
+        this.ball.lastHitBy = 'player';
+        this.ball.isChanceBall = false;
+        this.sound.playShieldSave();
+        this.effects.spawnImpactBurst(startPos, '#22d3ee', 26, 4.2);
+        this.callbacks.onCallout({
+          text: '海底捞月!',
+          subtext: `远台高球神救继续回合 · 剩余 ${this.shieldCharges} 次`,
+          tone: 'gold',
+          durationMs: 1100,
+        });
+        this.emitHud();
+        return true;
+      },
       onPointResult: (winner, rallyHits) => {
         this.sound.playPointEvent(winner === 'player');
         this.refereeVis.signalPoint(winner);
+        this.aiOpponent.resetPointPosture();
+        this.bulletTimeRemaining = 0;
+        this.armedSkill = 'none';
+        this.armedSkillTimer = 0;
+        this.powerCounterTimer = 0;
+        this.lastPlayerShotWasChop = false;
+        if (this.mode === 'roguelike') {
+          this.rogueMode.resetRingsForPoint();
+        }
         if (rallyHits >= 5 || this.replayManager.shouldTriggerReplay({
           isFeverPoint: false,
           maxSpeedKmh: this.telemetry.speedKmh,
@@ -221,7 +311,8 @@ export class GameEngine {
         if (
           this.settings.replayEnabled &&
           this.mode !== 'tutorial' &&
-          this.mode !== 'versus'
+          this.mode !== 'versus' &&
+          this.mode !== 'roguelike'
         ) {
           if (this.replayManager.maybeStartHighlightReplay(rallyHits, isMatchPoint, isMatchOver)) {
             this.ballVisuals.clearTrail();
@@ -231,9 +322,22 @@ export class GameEngine {
           this.replayManager.resetPointMeta();
         }
       },
-      onMatchOver: (winner, playerScore, aiScore, longestRally) => {
+      onGameOver: () => {
+        this.sound.playCrowdCheer(false);
+        this.applyPerGameStartBuffs();
+      },
+      onMatchOver: (winner, playerScore, aiScore, longestRally, playerGames, aiGames, gameHistory) => {
         const won = winner === 'player';
         this.refereeVis.setStanding(true);
+        // Flush any buffered click/Space from the winning shot so it NEVER auto-restarts old stage!
+        this.paddleController.consumeServeTrigger();
+        this.matchOverGraceTimer = 0.85;
+
+        const scoreText =
+          this.matchMode.bestOfGames > 1
+            ? `大比分 ${playerGames}:${aiGames}（${gameHistory.map((g) => `${g.player}-${g.ai}`).join(' / ')}）`
+            : `${playerScore} : ${aiScore}`;
+
         if (this.mode === 'versus') {
           this.sound.playCrowdCheer(true);
           this.refereeVoice.announceGame(won ? 'Player one' : 'Player two');
@@ -242,8 +346,8 @@ export class GameEngine {
             mode: 'match',
             won,
             headline: won ? '🏆 P1（鼠标方）获胜!' : '🏆 P2（体感方）获胜!',
-            subtitle: `本地双人分屏 · ${this.versusConfig.targetPoints} 分制（不计入 XP / 金币）`,
-            scoreText: `${playerScore} : ${aiScore}`,
+            subtitle: `本地双人分屏 · ${this.matchMode.bestOfGames}局制（不计入 XP / 金币）`,
+            scoreText,
             coinsEarned: 0,
             xpEarned: 0,
             maxSpeedKmh: Math.round(this.sessionMaxSpeedKmh),
@@ -259,9 +363,57 @@ export class GameEngine {
 
         if (this.mode === 'tutorial') return;
 
+        // Roguelike stage flow: draft next perk on win, offer endless on stage 5, lose 1 heart on defeat!
+        if (this.mode === 'roguelike') {
+          if (won) {
+            this.sound.playCrowdCheer(true);
+            this.rogueMode.onStageWon();
+            this.emitHud();
+            this.callbacks.onRogueDraftOpen?.();
+          } else {
+            const loss = this.rogueMode.onStageLost();
+            if (!loss.runOver) {
+              this.callbacks.onCallout({
+                text: `💔 失去 1 颗心 · 剩余 ${loss.heartsLeft} 颗`,
+                subtext: '重新挑战当前狂想关卡！',
+                tone: 'warn',
+                durationMs: 1800,
+              });
+              window.setTimeout(() => {
+                if (this.mode === 'roguelike' && !this.inLobby && this.matchMode.phase === 'MATCH_OVER') {
+                  this.startCurrentRogueStage();
+                }
+              }, 1450);
+            } else {
+              const reward = this.profile.recordRoguelikeComplete({
+                stageReached: this.rogueMode.stage,
+                clearedMainRun: this.rogueMode.stage > 5,
+                perksCollected: this.rogueMode.getTotalPerksCount(),
+              });
+              this.callbacks.onResultSummary({
+                mode: 'roguelike',
+                won: this.rogueMode.stage > 5,
+                headline: this.rogueMode.stage > 5 ? '♾️ 无尽狂想止步' : '💔 狂想闯关结束',
+                subtitle: `止步第 ${this.rogueMode.stage} 关 · 构筑 ${this.rogueMode.getTotalPerksCount()} 层词条`,
+                scoreText: `第 ${this.rogueMode.stage} 关`,
+                coinsEarned: reward.coinsEarned,
+                xpEarned: reward.xpEarned,
+                maxSpeedKmh: Math.round(this.sessionMaxSpeedKmh),
+                maxSpinRev: Math.round(this.sessionMaxSpinRev),
+                highlightStatLabel: '收集词条',
+                highlightStatValue: `${this.rogueMode.getTotalPerksCount()} 层`,
+                newAchievements: reward.newAchievements,
+                nextTourStage: null,
+              });
+            }
+          }
+          return;
+        }
+
         if (won) this.sound.playCrowdCheer(true);
         this.refereeVoice.announceGame(won ? 'Player' : this.matchMode.rivalLabel);
-        const stageNum = this.mode === 'tour' && this.activeTourStage ? this.activeTourStage.stage : null;
+        const stageNum = this.mode === 'tour' ? this.lastPlayedTourStageNum : null;
+        const playedStageDef = stageNum !== null ? getTournamentStage(stageNum) : null;
         const reward = this.profile.recordMatchComplete({
           won,
           playerScore,
@@ -271,24 +423,32 @@ export class GameEngine {
         });
         this.announceAchievements(reward.newAchievements);
 
+        // Immediately advance activeTourStage so even Space/click fallback moves to next stage!
+        if (this.mode === 'tour' && won && reward.nextTourStage !== null) {
+          this.pendingNextTourStage = reward.nextTourStage;
+          this.activeTourStage = getTournamentStage(reward.nextTourStage);
+        } else {
+          this.pendingNextTourStage = null;
+        }
+
         const headline = won
           ? stageNum === 5
             ? '🏆 世界总冠军!'
-            : stageNum !== null
-              ? `🎉 通关 ${this.activeTourStage!.title}`
+            : playedStageDef !== null
+              ? `🎉 通关 ${playedStageDef.title}`
               : '🎉 比赛获胜!'
           : '惜败一局 · 再接再厉';
         const subtitle =
-          this.mode === 'tour' && this.activeTourStage
-            ? `对手：${this.activeTourStage.rivalTitle} · ${this.activeTourStage.rivalName}`
-            : `难度：${this.describeAiDiff(this.settings.aiDifficulty)}`;
+          this.mode === 'tour' && playedStageDef
+            ? `对手：${playedStageDef.rivalTitle} · ${playedStageDef.rivalName}`
+            : `难度：${this.describeAiDiff(this.settings.aiDifficulty)} · ${this.matchMode.bestOfGames}局${Math.ceil(this.matchMode.bestOfGames / 2)}胜`;
 
         const summary: MatchResultSummary = {
           mode: this.mode === 'tour' ? 'tour' : 'match',
           won,
           headline,
           subtitle,
-          scoreText: `${playerScore} : ${aiScore}`,
+          scoreText,
           coinsEarned: reward.coinsEarned,
           xpEarned: reward.xpEarned,
           maxSpeedKmh: Math.round(this.sessionMaxSpeedKmh),
@@ -369,6 +529,23 @@ export class GameEngine {
       } else if (e.code === 'Space' && this.replayManager.isPlaying()) {
         e.preventDefault();
         this.skipReplay();
+      } else if (
+        !this.inLobby &&
+        !this.paused &&
+        !this.replayManager.isPlaying() &&
+        this.mode !== 'versus' &&
+        !this.isServeInputPhase()
+      ) {
+        if (e.code === 'KeyQ' && !e.repeat) {
+          this.triggerSkill('trick');
+        } else if (e.code === 'KeyE' && !e.repeat) {
+          this.triggerSkill('bullet');
+        } else if (e.code === 'KeyR' && !e.repeat) {
+          this.toggleTwiddle();
+        } else if (e.code === 'Space' && !e.repeat && this.feverEnergy >= 100 && this.settings.feverEnabled) {
+          e.preventDefault();
+          this.triggerSkill('ultimate');
+        }
       }
     };
     window.addEventListener('keydown', this.keydownHandler);
@@ -508,6 +685,8 @@ export class GameEngine {
     if (this.pendingResultSummary) {
       const s = this.pendingResultSummary;
       this.pendingResultSummary = null;
+      this.paddleController.consumeServeTrigger();
+      this.matchOverGraceTimer = 0.65;
       this.callbacks.onResultSummary(s);
     }
     this.emitHud();
@@ -523,9 +702,175 @@ export class GameEngine {
     const targetNum = stageNumber && stageNumber <= unlockedMax ? stageNumber : unlockedMax;
     const stage = getTournamentStage(targetNum);
     this.activeTourStage = stage;
+    this.lastPlayedTourStageNum = stage.stage;
+    this.pendingNextTourStage = null;
     this.inLobby = false;
     this.paused = false;
     this.setMode('tour');
+  }
+
+  startRoguelikeRun(): void {
+    this.rogueMode.startNewRun();
+    this.mode = 'roguelike';
+    this.inLobby = false;
+    this.paused = true;
+    this.sceneManager.setArenaScoreboardVisible(true);
+    this.emitHud();
+    this.callbacks.onRogueDraftOpen?.();
+  }
+
+  pickRoguePerk(id: RoguePerkId): void {
+    if (!this.rogueMode.pickPerk(id)) return;
+    this.paused = false;
+    this.startCurrentRogueStage();
+  }
+
+  enterRogueEndless(): void {
+    this.rogueMode.enterEndless();
+    this.paused = true;
+    this.emitHud();
+    this.callbacks.onRogueDraftOpen?.();
+  }
+
+  cashOutRogueRun(): void {
+    this.rogueMode.mainRunClearedPendingChoice = false;
+    this.rogueMode.runActive = false;
+    const reward = this.profile.recordRoguelikeComplete({
+      stageReached: 5,
+      clearedMainRun: true,
+      perksCollected: this.rogueMode.getTotalPerksCount(),
+    });
+    this.callbacks.onResultSummary({
+      mode: 'roguelike',
+      won: true,
+      headline: '👑 狂想大满贯通关!',
+      subtitle: `击破狂想魔王 · 收集 ${this.rogueMode.getTotalPerksCount()} 层词条`,
+      scoreText: '5/5 通关',
+      coinsEarned: reward.coinsEarned,
+      xpEarned: reward.xpEarned,
+      maxSpeedKmh: Math.round(this.sessionMaxSpeedKmh),
+      maxSpinRev: Math.round(this.sessionMaxSpinRev),
+      highlightStatLabel: '收集词条',
+      highlightStatValue: `${this.rogueMode.getTotalPerksCount()} 层`,
+      newAchievements: reward.newAchievements,
+      nextTourStage: null,
+    });
+  }
+
+  private applyPerGameStartBuffs(): void {
+    if (this.mode !== 'roguelike') return;
+    const shieldStacks = this.rogueMode.getPerkStacks('start_shield');
+    if (shieldStacks > 0) {
+      this.shieldCharges = Math.max(this.shieldCharges, shieldStacks);
+      this.shieldPermanent = true;
+      this.shieldTimer = 0;
+    }
+    const turboStacks = this.rogueMode.getPerkStacks('energy_turbo');
+    if (turboStacks > 0) {
+      this.feverEnergy = Math.max(this.feverEnergy, Math.min(100, turboStacks * 35));
+    }
+  }
+
+  private syncPlayerEquipmentVisuals(prof = this.profile.getData()): void {
+    const blade = getPaddleSkin(prof.equippedPaddle);
+    const fh = getRubberSheet(prof.forehandRubber ?? 'h3_neo');
+    const bh = getRubberSheet(prof.backhandRubber ?? 't05');
+    this.playerPaddleVis.applyEquipment(blade, fh, bh);
+    this.playerPaddleVis.setTwiddled(this.isTwiddled);
+  }
+
+  private getActiveRubbers(prof = this.profile.getData()) {
+    const fh = getRubberSheet(prof.forehandRubber ?? 'h3_neo');
+    const bh = getRubberSheet(prof.backhandRubber ?? 't05');
+    return this.isTwiddled ? { fh: bh, bh: fh } : { fh, bh };
+  }
+
+  toggleTwiddle(): void {
+    if (this.inLobby || this.mode === 'versus') return;
+    this.isTwiddled = !this.isTwiddled;
+    this.playerPaddleVis.setTwiddled(this.isTwiddled);
+    this.sound.playTwiddle();
+    const { fh, bh } = this.getActiveRubbers();
+    this.callbacks.onCallout({
+      text: 'R 键倒板',
+      subtext: `正手 ${fh.codeLabel}  /  反手 ${bh.codeLabel}`,
+      tone: 'info',
+      durationMs: 750,
+    });
+    this.emitHud();
+  }
+
+  private startCurrentRogueStage(): void {
+    const cfg = this.rogueMode.getStageConfig();
+    this.mode = 'roguelike';
+    this.inLobby = false;
+    this.paused = false;
+    this.matchOverGraceTimer = 0;
+    this.feverEnergy = 0;
+    this.armedSkill = 'none';
+    this.armedSkillTimer = 0;
+    this.bulletTimeRemaining = 0;
+    this.shieldCharges = 0;
+    this.shieldTimer = 0;
+    this.shieldPermanent = false;
+    this.powerCounterTimer = 0;
+    this.lastPlayerShotWasChop = false;
+    this.rogueMode.activeRings = [];
+    this.ballVisuals.clearTrail();
+    this.ball = createBallState();
+    this.recentLandings = [];
+    this.aiOpponent.reset();
+    this.aiOpponent.setSpinStyle(cfg.spinStyle);
+    this.aiOpponent.setSpeedMult(this.rogueMode.getAiSpeedMult());
+    this.aiOpponent.setExtraReactionDelay(this.rogueMode.getPerkStacks('gravity_chaos') > 0 ? 0.065 : 0);
+    this.sceneManager.applyTableTheme(getTableTheme(cfg.tableTheme));
+    this.aiPaddleVis.setRivalColor(cfg.rivalPaddleColor);
+    this.syncPlayerEquipmentVisuals();
+    this.matchMode.setHumanP2(false);
+    this.matchMode.configureMatch(cfg.targetPoints, cfg.rivalName, cfg.bestOfGames);
+    this.matchMode.reset();
+    this.refereeVis.setVisible(true);
+    this.refereeVis.setStanding(false);
+    this.applyPerGameStartBuffs();
+    this.callbacks.onCallout({
+      text: cfg.title,
+      subtext: `${cfg.mutatorText}（${cfg.bestOfGames}局${Math.ceil(cfg.bestOfGames / 2)}胜 · ${cfg.targetPoints}分）`,
+      tone: 'gold',
+      durationMs: 1700,
+    });
+    this.emitHud();
+  }
+
+  continueAfterMatchOver(): void {
+    if (this.mode === 'tour' && this.pendingNextTourStage !== null) {
+      this.startTourStage(this.pendingNextTourStage);
+    } else if (this.mode === 'roguelike') {
+      if (this.rogueMode.awaitingDraft || this.rogueMode.mainRunClearedPendingChoice) {
+        this.callbacks.onRogueDraftOpen?.();
+      } else {
+        this.startRoguelikeRun();
+      }
+    } else {
+      this.replayCurrentStageExplicit();
+    }
+  }
+
+  replayCurrentStageExplicit(): void {
+    if (this.mode === 'tour') {
+      this.startTourStage(this.lastPlayedTourStageNum);
+    } else if (this.mode === 'roguelike') {
+      this.startRoguelikeRun();
+    } else {
+      this.restartCurrentMode();
+    }
+  }
+
+  setSkillLoadout(patch: Partial<SkillLoadout>): SkillLoadout {
+    const next = this.profile.setSkillLoadout(patch);
+    this.armedSkill = 'none';
+    this.armedSkillTimer = 0;
+    this.emitHud();
+    return next;
   }
 
   startVersusMatch(cfg: VersusConfig): void {
@@ -575,12 +920,25 @@ export class GameEngine {
   }
 
   setMode(mode: GameModeId): void {
+    if (mode === 'roguelike') {
+      this.startRoguelikeRun();
+      return;
+    }
+
     this.mode = mode;
     this.inLobby = false;
     this.paused = false;
     this.sceneManager.setArenaScoreboardVisible(true);
     this.feverEnergy = 0;
     this.p2FeverEnergy = 0;
+    this.armedSkill = 'none';
+    this.armedSkillTimer = 0;
+    this.bulletTimeRemaining = 0;
+    this.shieldCharges = 0;
+    this.shieldTimer = 0;
+    this.shieldPermanent = false;
+    this.powerCounterTimer = 0;
+    this.matchOverGraceTimer = 0;
     this.sessionMaxSpeedKmh = 0;
     this.sessionMaxSpinRev = 0;
     this.pendingResultSummary = null;
@@ -592,6 +950,10 @@ export class GameEngine {
     this.ball = createBallState();
     this.recentLandings = [];
     this.aiOpponent.reset();
+    this.aiOpponent.setSpeedMult(1.0);
+    this.aiOpponent.setExtraReactionDelay(0);
+    this.playerPaddleVis.setScaleMultiplier(1.0);
+    this.aiPaddleVis.setScaleMultiplier(1.0);
     this.p2PaddleController.resetFilters();
     this.paddleCooldowns = { player: 0, ai: 0 };
     this.netCooldown = 0;
@@ -600,19 +962,21 @@ export class GameEngine {
     this.refereeVis.setStanding(false);
 
     const prof = this.profile.getData();
-    this.playerPaddleVis.applySkin(getPaddleSkin(prof.equippedPaddle));
+    this.syncPlayerEquipmentVisuals(prof);
 
     if (mode === 'tour') {
       const stage = this.activeTourStage ?? getTournamentStage(prof.unlockedTourStage);
       this.activeTourStage = stage;
+      this.lastPlayedTourStageNum = stage.stage;
+      this.pendingNextTourStage = null;
       this.sceneManager.applyTableTheme(getTableTheme(stage.tableTheme));
       this.aiPaddleVis.setRivalColor(stage.rivalPaddleColor);
       this.aiOpponent.setSpinStyle(stage.spinStyle);
-      this.matchMode.configureMatch(stage.targetPoints, stage.rivalName);
+      this.matchMode.configureMatch(stage.targetPoints, stage.rivalName, stage.bestOfGames);
       this.matchMode.reset();
       this.callbacks.onCallout({
         text: stage.title,
-        subtext: `${stage.rivalTitle} · ${stage.rivalName}（${stage.targetPoints}分制）`,
+        subtext: `${stage.rivalTitle} · ${stage.rivalName}（${stage.bestOfGames}局${Math.ceil(stage.bestOfGames / 2)}胜 · ${stage.targetPoints}分制）`,
         tone: 'gold',
         durationMs: 1600,
       });
@@ -620,22 +984,22 @@ export class GameEngine {
       this.sceneManager.applyTableTheme(getTableTheme(prof.equippedTheme));
       this.aiPaddleVis.setRivalColor('#dc2626');
       this.aiOpponent.setSpinStyle('balanced');
-      this.matchMode.configureMatch(11, 'AI');
+      this.matchMode.configureMatch(11, 'AI', this.settings.matchBestOf);
       this.matchMode.reset();
       this.callbacks.onCallout({
-        text: '11 分制快战',
-        subtext: '规范抛球先跳本方台 · W/S/A/D/Q/E 花式旋转发球！',
+        text: `${this.settings.matchBestOf}局${Math.ceil(this.settings.matchBestOf / 2)}胜 快战`,
+        subtext: '规范抛球先跳本方台 · W上旋 S削球/搓短 A/D侧旋！',
         tone: 'info',
         durationMs: 1300,
       });
     } else if (mode === 'versus') {
       this.sceneManager.applyTableTheme(getTableTheme(prof.equippedTheme));
       this.aiPaddleVis.setRivalColor('#38bdf8');
-      this.matchMode.configureMatch(this.versusConfig.targetPoints, 'P2');
+      this.matchMode.configureMatch(this.versusConfig.targetPoints, 'P2', this.versusConfig.bestOfGames ?? 3);
       this.matchMode.reset();
       this.callbacks.onCallout({
         text: '⚔️ 本地双人对战!',
-        subtext: 'P1 鼠标 · P2 混合体感 · 先得 ' + this.versusConfig.targetPoints + ' 分胜',
+        subtext: `P1 鼠标 · P2 混合体感 · ${this.versusConfig.bestOfGames ?? 3}局制/${this.versusConfig.targetPoints}分`,
         tone: 'gold',
         durationMs: 1500,
       });
@@ -695,7 +1059,17 @@ export class GameEngine {
   buyOrEquipPaddle(id: PaddleSkinId): { ok: boolean; reason?: string } {
     const res = this.profile.buyOrEquipPaddle(id);
     if (res.ok) {
-      this.playerPaddleVis.applySkin(getPaddleSkin(id));
+      this.syncPlayerEquipmentVisuals();
+      this.announceAchievements(res.newAchievements);
+      this.emitHud();
+    }
+    return res;
+  }
+
+  buyOrEquipRubber(id: RubberId, side: 'fh' | 'bh'): { ok: boolean; reason?: string } {
+    const res = this.profile.buyOrEquipRubber(id, side);
+    if (res.ok) {
+      this.syncPlayerEquipmentVisuals();
       this.announceAchievements(res.newAchievements);
       this.emitHud();
     }
@@ -815,13 +1189,15 @@ export class GameEngine {
     const isServeMode =
       this.mode === 'match' ||
       this.mode === 'tour' ||
+      this.mode === 'roguelike' ||
       this.mode === 'versus' ||
       (this.mode === 'tutorial' && !this.tutorialFeedActive);
 
     if (isServeMode) {
       if (this.matchMode.phase === 'MATCH_OVER') {
+        if (this.matchOverGraceTimer > 0) return;
         this.callbacks.onCloseResult?.();
-        this.restartCurrentMode();
+        this.continueAfterMatchOver();
       } else if (
         this.matchMode.phase === 'SERVE_READY' &&
         (this.matchMode.server === 'player' || this.mode === 'versus')
@@ -850,6 +1226,7 @@ export class GameEngine {
             res.tangentialSpeed,
             res.perfect,
             res.serveSpinLabel,
+            spinKey,
           );
         }
       }
@@ -859,6 +1236,9 @@ export class GameEngine {
   }
 
   private handleServeTossVisuals(highToss = false): void {
+    const isP2 = this.mode === 'versus' && this.matchMode.server === 'ai';
+    const handSign = this.settings.handedness === 'left' ? -1 : 1;
+    (isP2 ? this.aiPaddleVis : this.playerPaddleVis).triggerAction('serve_toss', handSign);
     this.sound.playBallToss();
     this.effects.spawnImpactBurst(
       this.ball.pos,
@@ -877,6 +1257,181 @@ export class GameEngine {
     this.emitHud();
   }
 
+  private getEffectivePaddleTrait(): PaddleTrait {
+    if (this.mode === 'versus') {
+      return getPaddleSkin('classic').trait;
+    }
+    const base = getPaddleSkin(this.profile.getData().equippedPaddle).trait;
+    const loadout = this.profile.getSkillLoadout();
+    if (loadout.slotUlt === 'auto_paddle') return base;
+    const ultDef = getUltimateSkill(loadout.slotUlt);
+    if (ultDef.style === 'auto') return base;
+    return {
+      ...base,
+      ultimateStyle: ultDef.style,
+      ultimateName: ultDef.name,
+      ultimateDesc: ultDef.description,
+    };
+  }
+
+  private isServeInputPhase(): boolean {
+    const isMatchLike =
+      this.mode === 'match' || this.mode === 'tour' || this.mode === 'versus' || this.mode === 'roguelike';
+    const isTutorialServe = this.mode === 'tutorial' && !this.tutorialFeedActive;
+    if (!isMatchLike && !isTutorialServe) return false;
+    return (
+      this.matchMode.phase === 'SERVE_READY' ||
+      this.matchMode.phase === 'SERVE_TOSS' ||
+      this.matchMode.phase === 'MATCH_OVER'
+    );
+  }
+
+  private shouldAutoFireFever(): boolean {
+    return this.settings.autoFeverSmash || this.settings.controlMode === 'camera';
+  }
+
+  private getEffectiveSkillCost(def: TacticalSkillDef): number {
+    return this.mode === 'roguelike' ? this.rogueMode.getSkillCost(def.cost) : def.cost;
+  }
+
+  triggerSkill(skill: 'trick' | 'bullet' | 'ultimate'): boolean {
+    if (
+      this.inLobby ||
+      this.paused ||
+      this.replayManager.isPlaying() ||
+      !this.settings.feverEnabled ||
+      this.mode === 'versus'
+    ) {
+      return false;
+    }
+    const trait = this.getEffectivePaddleTrait();
+    const loadout = this.profile.getSkillLoadout();
+
+    if (skill === 'ultimate') {
+      if (this.armedSkill === 'ultimate') {
+        this.armedSkill = 'none';
+        this.armedSkillTimer = 0;
+        this.emitHud();
+        return false;
+      }
+      if (this.feverEnergy < 100) {
+        this.callbacks.onCallout({
+          text: '终极必杀未满 (需 100)',
+          subtext: `当前能量 ${Math.round(this.feverEnergy)}%`,
+          tone: 'warn',
+          durationMs: 750,
+        });
+        return false;
+      }
+      this.armedSkill = 'ultimate';
+      this.armedSkillTimer = 8.0;
+      this.sound.playAchievementUnlock();
+      this.callbacks.onCallout({
+        text: `🔥 ${trait.ultimateName} 已蓄势!`,
+        subtext: '下一拍轰出专属必杀球!',
+        tone: 'gold',
+        durationMs: 1000,
+      });
+      this.emitHud();
+      return true;
+    }
+
+    const def = getTacticalSkill(skill === 'trick' ? loadout.slotQ : loadout.slotE);
+    const cost = this.getEffectiveSkillCost(def);
+    const mapArmed: ArmedSkillId =
+      def.id === 'trick_shot'
+        ? 'trick'
+        : def.id === 'frost_chop'
+          ? 'frost_chop'
+          : def.id === 'gravity_well'
+            ? 'gravity_well'
+            : def.id === 'net_cord_magic'
+              ? 'net_cord_magic'
+              : def.id === 'banana_flick'
+                ? 'banana_flick'
+                : 'none';
+
+    if (def.kind === 'armed_shot' && mapArmed !== 'none') {
+      if (this.armedSkill === mapArmed) {
+        this.armedSkill = 'none';
+        this.armedSkillTimer = 0;
+        this.emitHud();
+        return false;
+      }
+      if (this.feverEnergy < cost) {
+        this.callbacks.onCallout({
+          text: `能量不足 (需 ${cost})`,
+          subtext: `当前能量 ${Math.round(this.feverEnergy)}%`,
+          tone: 'warn',
+          durationMs: 750,
+        });
+        return false;
+      }
+      this.armedSkill = mapArmed;
+      this.armedSkillCost = cost;
+      this.armedSkillTimer = 5.0;
+      this.sound.playTrickShot();
+      this.callbacks.onCallout({
+        text: `${def.icon} ${def.name} 就绪!`,
+        subtext: def.description,
+        tone: 'info',
+        durationMs: 950,
+      });
+      this.emitHud();
+      return true;
+    }
+
+    // Instant skills
+    if (this.feverEnergy < cost) {
+      this.callbacks.onCallout({
+        text: `能量不足 (需 ${cost})`,
+        subtext: `当前能量 ${Math.round(this.feverEnergy)}%`,
+        tone: 'warn',
+        durationMs: 750,
+      });
+      return false;
+    }
+
+    if (def.id === 'bullet_time') {
+      if (this.bulletTimeRemaining > 0.05) return false;
+      const dur =
+        trait.bulletTimeSec + (this.mode === 'roguelike' ? this.rogueMode.getBulletTimeBonusSec() : 0);
+      this.feverEnergy = Math.max(0, this.feverEnergy - cost);
+      this.bulletTimeDuration = dur;
+      this.bulletTimeRemaining = dur;
+      this.sound.playBulletTime(true);
+      this.callbacks.onCallout({
+        text: '⏱️ 子弹时间!',
+        subtext: `时缓 ${dur.toFixed(1)}s · 挥拍速度不受影响`,
+        tone: 'info',
+        durationMs: 950,
+      });
+    } else if (def.id === 'guard_shield') {
+      this.feverEnergy = Math.max(0, this.feverEnergy - cost);
+      this.shieldCharges = Math.min(2, this.shieldCharges + 1);
+      if (!this.shieldPermanent) this.shieldTimer = 12.0;
+      this.sound.playShieldSave();
+      this.callbacks.onCallout({
+        text: '🛡️ 能量护盾展开!',
+        subtext: `可抵挡失分 (${this.shieldCharges} 层)`,
+        tone: 'good',
+        durationMs: 950,
+      });
+    } else if (def.id === 'power_counter') {
+      this.feverEnergy = Math.max(0, this.feverEnergy - cost);
+      this.powerCounterTimer = 3.5;
+      this.sound.playSpinCounter();
+      this.callbacks.onCallout({
+        text: '⚡ 雷霆反击就绪!',
+        subtext: '3.5s 内击球无视旋转并轰出破防爆抽！',
+        tone: 'gold',
+        durationMs: 950,
+      });
+    }
+    this.emitHud();
+    return true;
+  }
+
   private addFeverEnergy(amount: number, target: 'player' | 'ai' = 'player'): void {
     if (!this.settings.feverEnabled) return;
     if (target === 'ai') {
@@ -891,12 +1446,18 @@ export class GameEngine {
       }
       return;
     }
+    const mult =
+      this.getEffectivePaddleTrait().energyGainMult *
+      (this.mode === 'roguelike' ? this.rogueMode.getEnergyGainMult() : 1);
     const wasReady = this.feverEnergy >= 100;
-    this.feverEnergy = Math.max(0, Math.min(100, this.feverEnergy + amount));
+    this.feverEnergy = Math.max(0, Math.min(100, this.feverEnergy + amount * mult));
     if (!wasReady && this.feverEnergy >= 100) {
+      const ultName = this.getEffectivePaddleTrait().ultimateName;
       this.callbacks.onCallout({
-        text: '🔥 烈焰爆冲就绪!',
-        subtext: '下一拍回球将轰出金色火焰必杀球',
+        text: `🔥 ${ultName} 就绪!`,
+        subtext: this.shouldAutoFireFever()
+          ? '下一拍自动释放专属必杀球'
+          : '按 Space 主动蓄势必杀，或用 Q / E 战术技能',
         tone: 'gold',
         durationMs: 1200,
       });
@@ -913,12 +1474,23 @@ export class GameEngine {
     tangentialSpeed: number,
     isPerfect = false,
     serveSpinLabel: string | null = null,
+    spinKey: import('../types').ServeSpinKey = 'none',
   ): void {
     const isP2 = this.mode === 'versus' && this.matchMode.server === 'ai';
     // Prevent same-frame secondary paddle collision from hijacking the legal serve trajectory!
     this.paddleCooldowns[isP2 ? 'ai' : 'player'] = 0.18;
-    if (isP2) this.aiPaddleVis.triggerImpactFlash();
-    else this.playerPaddleVis.triggerImpactFlash();
+    const serverVis = isP2 ? this.aiPaddleVis : this.playerPaddleVis;
+    serverVis.triggerImpactFlash();
+    const handSign = this.settings.handedness === 'left' ? -1 : 1;
+    const serveAction = isPerfect
+      ? 'serve_perfect'
+      : spinKey === 'backspin' || spinKey === 'side_backspin'
+        ? 'serve_backspin'
+        : spinKey === 'left_sidespin' || spinKey === 'right_sidespin'
+          ? 'serve_sidespin'
+          : 'serve_topspin';
+    const serveDir = spinKey === 'right_sidespin' ? -handSign : handSign;
+    serverVis.triggerAction(serveAction, serveDir);
 
     const kmh = Math.hypot(this.ball.vel.x, this.ball.vel.y, this.ball.vel.z) * 3.6;
     const { revPerSec, spinType } = classifySpin(this.ball.vel, this.ball.spin);
@@ -966,6 +1538,9 @@ export class GameEngine {
   private getEffectiveAiDifficulty(): GameSettings['aiDifficulty'] {
     if (this.mode === 'tour' && this.activeTourStage) {
       return this.activeTourStage.difficulty;
+    }
+    if (this.mode === 'roguelike') {
+      return this.rogueMode.getStageConfig().difficulty;
     }
     return this.settings.aiDifficulty;
   }
@@ -1071,9 +1646,10 @@ export class GameEngine {
     }
 
     const isVersus = this.mode === 'versus';
+    const isRogue = this.mode === 'roguelike';
     const isTutorial = this.mode === 'tutorial';
     const isTutorialServe = isTutorial && !this.tutorialFeedActive;
-    const isMatchLike = this.mode === 'match' || this.mode === 'tour' || isVersus;
+    const isMatchLike = this.mode === 'match' || this.mode === 'tour' || isVersus || isRogue;
     const effectiveRealSpin = this.getEffectiveRealisticSpin();
     const useCamera =
       isVersus ||
@@ -1166,11 +1742,50 @@ export class GameEngine {
 
     const aiDiff = this.getEffectiveAiDifficulty();
 
+    // Bullet Time, Shield, Power Counter & Armed Skill timers (real dt so UI & input stay crisp!)
+    if (this.matchOverGraceTimer > 0) {
+      this.matchOverGraceTimer = Math.max(0, this.matchOverGraceTimer - dt);
+    }
+    if (this.bulletTimeRemaining > 0) {
+      this.bulletTimeRemaining = Math.max(0, this.bulletTimeRemaining - dt);
+      if (this.bulletTimeRemaining === 0) {
+        this.sound.playBulletTime(false);
+      }
+    }
+    if (this.shieldTimer > 0 && !this.shieldPermanent) {
+      this.shieldTimer = Math.max(0, this.shieldTimer - dt);
+      if (this.shieldTimer === 0) {
+        this.shieldCharges = 0;
+      }
+    }
+    if (this.powerCounterTimer > 0) {
+      this.powerCounterTimer = Math.max(0, this.powerCounterTimer - dt);
+    }
+    if (this.armedSkill !== 'none') {
+      this.armedSkillTimer = Math.max(0, this.armedSkillTimer - dt);
+      if (this.armedSkillTimer === 0) {
+        this.armedSkill = 'none';
+      }
+    }
+    const bulletTimeActive = this.bulletTimeRemaining > 0 && !isVersus;
+    const simDt = bulletTimeActive ? dt * 0.42 : dt;
+
+    if (isRogue) {
+      this.rogueMode.tickRings(
+        simDt,
+        this.matchMode.phase === 'RALLY' || this.matchMode.phase === 'SERVE_IN_FLIGHT',
+      );
+      this.playerPaddleVis.setScaleMultiplier(this.rogueMode.getPlayerPaddleScale());
+      this.aiPaddleVis.setScaleMultiplier(this.rogueMode.getAiPaddleScale());
+    }
+
     // 3. Mode timers, 2-step Toss -> Hit serve & AI update
     if ((isMatchLike || isTutorialServe) && !this.paddleController.calibration.isCalibrating()) {
       if (
         this.ball.active &&
-        (this.matchMode.phase === 'MATCH_OVER' || this.matchMode.phase === 'POINT_END')
+        (this.matchMode.phase === 'MATCH_OVER' ||
+          this.matchMode.phase === 'POINT_END' ||
+          this.matchMode.phase === 'GAME_END')
       ) {
         const nextFade = Math.max(0, (this.ball.fadeOut ?? 1) - dt * 2.8);
         this.ball.fadeOut = nextFade;
@@ -1181,8 +1796,10 @@ export class GameEngine {
       }
 
       if (isMatchLike && this.matchMode.phase === 'MATCH_OVER' && tossTriggered) {
-        this.callbacks.onCloseResult?.();
-        this.restartCurrentMode();
+        if (this.matchOverGraceTimer <= 0) {
+          this.callbacks.onCloseResult?.();
+          this.continueAfterMatchOver();
+        }
         return;
       }
 
@@ -1196,7 +1813,7 @@ export class GameEngine {
 
       const activeServerPad =
         isVersus && this.matchMode.server === 'ai' && p2Update ? p2Update.paddle : playerPaddle;
-      const { requestAIServe } = this.matchMode.tick(dt, this.ball, activeServerPad.pos.x);
+      const { requestAIServe } = this.matchMode.tick(simDt, this.ball, activeServerPad.pos.x);
       if (
         !isVersus &&
         !isTutorialServe &&
@@ -1207,6 +1824,7 @@ export class GameEngine {
         this.ballVisuals.clearTrail();
         this.matchMode.markAIServeLaunched();
         this.aiPaddleVis.triggerImpactFlash();
+        this.aiPaddleVis.triggerAction('serve_topspin', 1);
         this.sound.playPaddleHit(6.5, 4);
       }
 
@@ -1257,6 +1875,7 @@ export class GameEngine {
               hit.tangentialSpeed,
               hit.perfect,
               hit.serveSpinLabel,
+              spinKey,
             );
           } else if (serverTossTriggered) {
             const clickHit = this.matchMode.strikeTossedBallNow(
@@ -1276,6 +1895,7 @@ export class GameEngine {
                 clickHit.tangentialSpeed,
                 clickHit.perfect,
                 clickHit.serveSpinLabel,
+                spinKey,
               );
             }
           }
@@ -1284,7 +1904,7 @@ export class GameEngine {
 
       if (!isVersus && !isTutorialServe) {
         this.aiOpponent.update(
-          dt,
+          simDt,
           this.ball,
           aiDiff,
           this.matchMode.phase === 'RALLY' || this.matchMode.phase === 'SERVE_IN_FLIGHT',
@@ -1292,9 +1912,9 @@ export class GameEngine {
         );
       }
     } else if (this.mode === 'arcade') {
-      this.arcadeMode.tick(dt, this.ball, effectiveRealSpin);
+      this.arcadeMode.tick(simDt, this.ball, effectiveRealSpin);
     } else if (this.mode === 'practice') {
-      this.practiceMode.tick(dt, this.ball, effectiveRealSpin);
+      this.practiceMode.tick(simDt, this.ball, effectiveRealSpin);
       if (this.practiceMode.stats.streak >= 10) {
         const unlocked = this.profile.recordPracticeStreak(this.practiceMode.stats.streak);
         this.announceAchievements(unlocked);
@@ -1304,7 +1924,7 @@ export class GameEngine {
         const presets: SpinPreset[] = ['backspin', 'leftspin', 'rightspin', 'topspin'];
         this.practiceMode.applyPreset(presets[this.tutorialSpinIdx % presets.length]);
       }
-      this.practiceMode.tick(dt, this.ball, effectiveRealSpin);
+      this.practiceMode.tick(simDt, this.ball, effectiveRealSpin);
     }
 
     // 4. Fixed physics loop
@@ -1314,8 +1934,57 @@ export class GameEngine {
     if (this.hitStopTimer > 0) {
       this.hitStopTimer = Math.max(0, this.hitStopTimer - dt);
     } else {
-      this.physicsAccumulator += dt;
+      this.physicsAccumulator += simDt;
       const paddles = useTwoPaddles ? [playerPaddle, farPaddle] : [playerPaddle];
+      const activeTrait = this.getEffectivePaddleTrait();
+      const playerDropShot =
+        !isVersus &&
+        !this.isServeInputPhase() &&
+        this.paddleController.isDropShotRequested();
+      const playerSpinCmd =
+        !isVersus && !this.isServeInputPhase()
+          ? this.paddleController.getRallySpinCommand()
+          : 'none';
+      const activeSkillShot:
+        | 'none'
+        | 'trick'
+        | 'frost_chop'
+        | 'gravity_well'
+        | 'power_counter'
+        | 'net_cord_magic'
+        | 'banana_flick' =
+        !isVersus && this.powerCounterTimer > 0
+          ? 'power_counter'
+          : !isVersus && this.armedSkill === 'trick'
+            ? 'trick'
+            : !isVersus && this.armedSkill === 'frost_chop'
+              ? 'frost_chop'
+              : !isVersus && this.armedSkill === 'gravity_well'
+                ? 'gravity_well'
+                : !isVersus && this.armedSkill === 'net_cord_magic'
+                  ? 'net_cord_magic'
+                  : !isVersus && this.armedSkill === 'banana_flick'
+                    ? 'banana_flick'
+                    : 'none';
+      const activeRubbers = !isVersus ? this.getActiveRubbers() : undefined;
+      const playerUltArmed =
+        !isVersus &&
+        this.isFeverReady('player') &&
+        (this.armedSkill === 'ultimate' || this.shouldAutoFireFever());
+      const spinBoostMult = isRogue ? this.rogueMode.getSpinBoostMult() : 1.0;
+      const rallyAccelBoost =
+        isRogue && this.rogueMode.getPerkStacks('accelerate_rally') > 0
+          ? Math.min(1.36, 1 + this.matchMode.rallyHits * 0.04)
+          : 1.0;
+      const gravityChaosBoost =
+        isRogue && this.rogueMode.getPerkStacks('gravity_chaos') > 0 ? 1.1 : 1.0;
+      const speedBoostMult = rallyAccelBoost * gravityChaosBoost;
+      const p1Scale = isRogue ? this.rogueMode.getPlayerPaddleScale() : 1.0;
+      const aiScale = isRogue ? this.rogueMode.getAiPaddleScale() : 1.0;
+      const baseP1Radius = playerPaddle.radius;
+      const baseAiRadius = farPaddle.radius;
+      playerPaddle.radius = baseP1Radius * p1Scale;
+      if (!isVersus) farPaddle.radius = baseAiRadius * aiScale;
 
       const maxStepsPerFrame = 28;
       const totalSteps = Math.min(maxStepsPerFrame, Math.floor(this.physicsAccumulator / FIXED_DT));
@@ -1343,10 +2012,13 @@ export class GameEngine {
 
         const prevPos = vec3Clone(this.ball.pos);
         integrateBallRK4(this.ball.pos, this.ball.vel, this.ball.spin, FIXED_DT, effectiveRealSpin);
+        applyAirWobble(this.ball, FIXED_DT);
 
         const isDeadPhase =
           isMatchLike &&
-          (this.matchMode.phase === 'POINT_END' || this.matchMode.phase === 'MATCH_OVER');
+          (this.matchMode.phase === 'POINT_END' ||
+            this.matchMode.phase === 'GAME_END' ||
+            this.matchMode.phase === 'MATCH_OVER');
         const colRes = stepCollisions({
           ball: this.ball,
           prevBallPos: prevPos,
@@ -1355,7 +2027,20 @@ export class GameEngine {
           netCooldown: this.netCooldown,
           assistLevel: this.settings.assistLevel,
           targets: this.mode === 'arcade' ? this.arcadeMode.targets : undefined,
-          feverReady: this.isFeverReady('player'),
+          feverReady: playerUltArmed,
+          dropShot: playerDropShot,
+          rallySpinCommand: playerSpinCmd,
+          activeSkillShot,
+          spinBoostMult,
+          speedBoostMult,
+          paddleTrait: activeTrait,
+          forehandRubber: activeRubbers?.fh,
+          backhandRubber: activeRubbers?.bh,
+          rallyHits: this.matchMode.rallyHits,
+          lastPlayerShotWasChop: this.lastPlayerShotWasChop,
+          bulletTimeActive,
+          aiPaddlePosX: isMatchLike && !isVersus ? farPaddle.pos.x : undefined,
+          aiPaddlePosZ: isMatchLike && !isVersus ? farPaddle.pos.z : undefined,
           isP2Human: isVersus,
           p2FeverReady: isVersus && this.isFeverReady('ai'),
           ignorePlayerPaddle:
@@ -1428,6 +2113,8 @@ export class GameEngine {
         s.paddle.prevNormal = s.prevNormal;
         s.paddle.normal = s.normal;
       }
+      playerPaddle.radius = baseP1Radius;
+      farPaddle.radius = baseAiRadius;
     }
 
     // Record highlight replay frames
@@ -1436,13 +2123,32 @@ export class GameEngine {
     }
 
     // 4b. Skill ball trail particles
-    if (this.ball.active && (this.ball.isFeverShot || this.ball.isPerfectServe)) {
+    if (
+      this.ball.active &&
+      (this.ball.isFeverShot ||
+        this.ball.isPerfectServe ||
+        this.ball.isChanceBall ||
+        this.ball.isTrickShot ||
+        this.ball.isPerfectTiming)
+    ) {
       this.trailSparkTimer += dt;
-      const emitInterval = this.ball.isFeverShot ? 0.014 : 0.022;
+      const emitInterval =
+        this.ball.isFeverShot || this.ball.isChanceBall ? 0.014 : 0.022;
       if (this.trailSparkTimer >= emitInterval) {
         this.trailSparkTimer = 0;
         if (this.ball.isFeverShot) {
-          this.effects.spawnTrailSpark(this.ball.pos, '#ff7b00', '#fde047', 3);
+          this.effects.spawnTrailSpark(
+            this.ball.pos,
+            this.ball.skillColor ?? '#ff7b00',
+            '#fde047',
+            3,
+          );
+        } else if (this.ball.isChanceBall) {
+          this.effects.spawnTrailSpark(this.ball.pos, '#fbbf24', '#34d399', 2);
+        } else if (this.ball.isTrickShot) {
+          this.effects.spawnTrailSpark(this.ball.pos, '#c084fc', '#e879f9', 2);
+        } else if (this.ball.isPerfectTiming) {
+          this.effects.spawnTrailSpark(this.ball.pos, '#34d399', '#fef08a', 2);
         } else {
           this.effects.spawnTrailSpark(this.ball.pos, '#38bdf8', '#fef08a', 2);
         }
@@ -1479,7 +2185,7 @@ export class GameEngine {
       ) <= 0.24;
 
     this.ballVisuals.update(
-      dt,
+      simDt,
       nowSec,
       this.ball,
       landing,
@@ -1492,11 +2198,29 @@ export class GameEngine {
       tossStrikeReady,
       isPerfectToss,
     );
+    this.playerPaddleVis.setStance({
+      phase:
+        !isVersus && this.matchMode.phase === 'SERVE_READY' && this.matchMode.server === 'player'
+          ? 'serve_ready'
+          : !isVersus && this.matchMode.phase === 'SERVE_TOSS' && this.matchMode.server === 'player'
+            ? 'serve_toss'
+            : !isVersus && this.armedSkill !== 'none'
+              ? 'armed'
+              : 'idle',
+      spinKey: this.paddleController.getActiveServeSpinKey(),
+      armedSkill: this.armedSkill,
+      handedness: this.settings.handedness,
+    });
     this.playerPaddleVis.setStrikeZoneGlow(inStrikeWindow);
-    this.playerPaddleVis.setFeverGlow(this.isFeverReady('player'));
+    this.playerPaddleVis.setFeverGlow(
+      this.isFeverReady('player') ||
+        this.armedSkill !== 'none' ||
+        bulletTimeActive ||
+        this.powerCounterTimer > 0,
+    );
     this.playerPaddleVis.update(dt, playerPaddle, true, nowSec);
     this.aiPaddleVis.setFeverGlow(isVersus && this.isFeverReady('ai'));
-    this.aiPaddleVis.update(dt, farPaddle, useTwoPaddles, nowSec);
+    this.aiPaddleVis.update(simDt, farPaddle, useTwoPaddles, nowSec);
 
     if (isMatchLike) {
       this.refereeVis.updateScore(this.matchMode.playerScore, this.matchMode.aiScore);
@@ -1510,17 +2234,28 @@ export class GameEngine {
         this.ball.active &&
         !this.ball.resting;
       this.refereeVis.update(dt, this.ball.pos.z, refereeTrackBall);
+      const arenaTag =
+        this.matchMode.bestOfGames > 1
+          ? `GAMES ${this.matchMode.playerGames}:${this.matchMode.aiGames} · G${this.matchMode.gameHistory.length + (this.matchMode.phase === 'MATCH_OVER' ? 0 : 1)}/${this.matchMode.bestOfGames}`
+          : isVersus
+            ? 'LOCAL 2P VERSUS'
+            : isRogue
+              ? `ROGUE STAGE ${this.rogueMode.stage}`
+              : this.mode === 'tour'
+                ? 'WORLD TOUR'
+                : 'SPINLAB ARENA';
       this.sceneManager.updateArenaScoreboard(
         isVersus ? 'P1' : 'YOU',
         this.matchMode.playerScore,
         isVersus ? 'P2' : this.matchMode.rivalLabel,
         this.matchMode.aiScore,
-        isVersus ? 'LOCAL 2P VERSUS' : this.mode === 'tour' ? 'WORLD TOUR' : 'SPINLAB ARENA',
+        arenaTag,
       );
     }
 
+    this.effects.updateShield(this.shieldCharges > 0 && !isVersus, nowSec);
     this.effects.syncTargets(this.arcadeMode.targets, this.mode === 'arcade');
-    this.effects.update(dt);
+    this.effects.update(simDt);
     this.sceneManager.updateCamera(dt, this.ball.pos.x);
 
     if (isVersus) {
@@ -1544,8 +2279,22 @@ export class GameEngine {
   ): void {
     if (ev.type === 'paddle') {
       if (ev.owner === 'ai' && isMatchLike && !isVersus) {
-        this.aiOpponent.applySmartReturn(this.ball, aiDiff, this.getEffectiveRealisticSpin());
+        const poppedChance = this.aiOpponent.applySmartReturn(
+          this.ball,
+          aiDiff,
+          this.getEffectiveRealisticSpin(),
+        );
         this.aiPaddleVis.triggerImpactFlash();
+        if (poppedChance) {
+          this.sound.playChanceBall();
+          this.effects.spawnImpactBurst(ev.point, '#fbbf24', 22, 3.8);
+          this.callbacks.onCallout({
+            text: '⭐ 金色机会球!',
+            subtext: '一板暴扣直接绝杀!',
+            tone: 'gold',
+            durationMs: 1150,
+          });
+        }
       } else if (ev.owner === 'ai') {
         this.aiPaddleVis.triggerImpactFlash();
       } else {
@@ -1559,43 +2308,327 @@ export class GameEngine {
         spinRevPerSec: Math.round(revPerSec),
         spinType,
       };
-      this.replayManager.noteShot(kmh, Boolean(ev.isFeverSmash));
+      this.replayManager.noteShot(kmh, Boolean(ev.isFeverSmash || ev.isChanceKiller));
 
       const hitter = ev.owner === 'ai' ? 'ai' : 'player';
+      const activeTrait = this.getEffectivePaddleTrait();
+      const activeRubbers = this.getActiveRubbers();
+      const usedRubber =
+        hitter === 'player' && !isVersus
+          ? ev.usedForehand === false
+            ? activeRubbers.bh
+            : activeRubbers.fh
+          : undefined;
+      const hitAudioOpts = {
+        timbre: hitter === 'player' && !isVersus ? activeTrait.timbre : ('alc' as const),
+        rubberStyle: usedRubber?.acousticStyle ?? ('crisp' as const),
+      };
+      if (ev.owner === 'player' || isVersus) {
+        const actorVis = hitter === 'ai' ? this.aiPaddleVis : this.playerPaddleVis;
+        const handSign = this.settings.handedness === 'left' ? -1 : 1;
+        const fhSign = ev.usedForehand === false ? -handSign : handSign;
+        const strikeAction = ev.isFeverSmash
+          ? 'ultimate'
+          : ev.activeSkillUsed === 'power_counter'
+            ? 'power_counter'
+            : ev.activeSkillUsed === 'frost_chop'
+              ? 'frost_chop'
+              : ev.activeSkillUsed === 'gravity_well'
+                ? 'gravity_well'
+                : ev.activeSkillUsed === 'net_cord_magic'
+                  ? 'net_cord_magic'
+                  : ev.activeSkillUsed === 'banana_flick'
+                    ? 'banana_flick'
+                    : ev.isTrickShot
+                      ? 'trick_shot'
+                      : ev.isChanceKiller
+                        ? 'chance_killer'
+                        : ev.isDropShot || ev.isDefensiveChop
+                          ? 'drop_shot'
+                          : ev.isSpinCounter
+                            ? 'spin_counter'
+                            : ev.isPerfectTiming
+                              ? 'perfect_timing'
+                              : 'drive';
+        actorVis.triggerAction(strikeAction, fhSign);
+      } else {
+        this.aiPaddleVis.triggerAction(ev.impactSpeed > 10 ? 'power_counter' : 'drive', ev.point.x >= 0 ? 1 : -1);
+      }
+
       if (ev.owner === 'player' || isVersus) {
         if (kmh > this.sessionMaxSpeedKmh) this.sessionMaxSpeedKmh = kmh;
         if (revPerSec > this.sessionMaxSpinRev) this.sessionMaxSpinRev = revPerSec;
+        if (hitter === 'player' && !isVersus) {
+          this.lastPlayerShotWasChop = Boolean(ev.isDropShot || ev.isDefensiveChop);
+        }
 
+        // Always ground every shot with the realistic physical blade + rubber hit sound!
+        this.sound.playPaddleHit(ev.impactSpeed, ev.tangentialSpeed, hitAudioOpts);
+
+        let playerCalloutShown = false;
+        const isRogueMode = this.mode === 'roguelike';
         if (ev.isFeverSmash) {
-          if (hitter === 'ai') this.p2FeverEnergy = 0;
-          else this.feverEnergy = 0;
+          if (hitter === 'ai') {
+            this.p2FeverEnergy = 0;
+          } else {
+            this.armedSkill = 'none';
+            this.armedSkillTimer = 0;
+            const refund =
+              (activeTrait.ultimateStyle === 'gold' ? 25 : 0) +
+              (isRogueMode ? this.rogueMode.getUltimateRefundAmount() : 0);
+            this.feverEnergy = Math.min(85, refund);
+            if (activeTrait.ultimateStyle === 'cyber') {
+              this.bulletTimeDuration = Math.max(this.bulletTimeDuration, 0.85);
+              this.bulletTimeRemaining = Math.max(this.bulletTimeRemaining, 0.85);
+            }
+          }
           this.sound.playFeverSmash();
           this.sceneManager.addCameraShake(0.045);
           this.hitStopTimer = 0.032;
-          this.effects.spawnImpactBurst(ev.point, '#fbbf24', 28, 4.6);
+          this.effects.spawnImpactBurst(
+            ev.point,
+            hitter === 'ai' ? '#fbbf24' : (this.ball.skillColor ?? '#fbbf24'),
+            28,
+            4.6,
+          );
           this.callbacks.onCallout({
-            text: hitter === 'ai' ? '🔥 P2 FEVER SMASH!' : '🔥 FEVER SMASH!',
-            subtext: `烈焰爆冲 · ${Math.round(kmh)} km/h`,
+            text:
+              hitter === 'ai'
+                ? 'P2 绝杀爆冲'
+                : `${activeTrait.ultimateName}`,
+            subtext:
+              hitter === 'ai'
+                ? `高速重炮 · ${Math.round(kmh)} km/h`
+                : `${activeTrait.ultimateDesc} · ${Math.round(kmh)} km/h`,
             tone: 'gold',
-            durationMs: 1100,
+            durationMs: 1150,
           });
+          playerCalloutShown = true;
+        } else if (hitter === 'player' && !isVersus && ev.activeSkillUsed === 'power_counter') {
+          this.powerCounterTimer = 0;
+          this.sound.playSpinCounter(ev.impactSpeed, ev.tangentialSpeed);
+          this.sceneManager.addCameraShake(0.038);
+          this.hitStopTimer = 0.028;
+          this.effects.spawnImpactBurst(ev.point, '#facc15', 24, 4.4);
+          this.callbacks.onCallout({
+            text: '借力暴反拉',
+            subtext: `破旋穿越 · ${Math.round(kmh)} km/h`,
+            tone: 'gold',
+            durationMs: 1000,
+          });
+          playerCalloutShown = true;
+        } else if (hitter === 'player' && !isVersus && ev.activeSkillUsed === 'frost_chop') {
+          this.feverEnergy = Math.max(0, this.feverEnergy - this.armedSkillCost);
+          this.armedSkill = 'none';
+          this.armedSkillTimer = 0;
+          this.aiOpponent.applyFrostSlow(2.4, 0.68);
+          this.sound.playTrickShot();
+          this.effects.spawnImpactBurst(ev.point, '#38bdf8', 20, 3.6);
+          this.callbacks.onCallout({
+            text: '鬼影回跳削',
+            subtext: '落台向网回跳 · 迟滞对手',
+            tone: 'info',
+            durationMs: 950,
+          });
+          playerCalloutShown = true;
+        } else if (hitter === 'player' && !isVersus && ev.activeSkillUsed === 'gravity_well') {
+          this.feverEnergy = Math.max(0, this.feverEnergy - this.armedSkillCost);
+          this.armedSkill = 'none';
+          this.armedSkillTimer = 0;
+          this.sound.playEdgeClip();
+          this.sceneManager.addCameraShake(0.032);
+          this.effects.spawnImpactBurst(ev.point, '#f59e0b', 22, 4.0);
+          this.callbacks.onCallout({
+            text: '神仙擦边球',
+            subtext: '精准侧棱擦边弹飞',
+            tone: 'gold',
+            durationMs: 950,
+          });
+          playerCalloutShown = true;
+        } else if (hitter === 'player' && !isVersus && ev.activeSkillUsed === 'net_cord_magic') {
+          this.feverEnergy = Math.max(0, this.feverEnergy - this.armedSkillCost);
+          this.armedSkill = 'none';
+          this.armedSkillTimer = 0;
+          this.sound.playNetHit(true);
+          this.effects.spawnImpactBurst(ev.point, '#34d399', 18, 3.2);
+          this.callbacks.onCallout({
+            text: '幸运滚网球',
+            subtext: '擦网贴台死坠',
+            tone: 'good',
+            durationMs: 950,
+          });
+          playerCalloutShown = true;
+        } else if (hitter === 'player' && !isVersus && ev.activeSkillUsed === 'banana_flick') {
+          this.feverEnergy = Math.max(0, this.feverEnergy - this.armedSkillCost);
+          this.armedSkill = 'none';
+          this.armedSkillTimer = 0;
+          this.sound.playSpinCounter(ev.impactSpeed, ev.tangentialSpeed);
+          this.sceneManager.addCameraShake(0.026);
+          this.effects.spawnImpactBurst(ev.point, '#fb7185', 20, 3.8);
+          this.callbacks.onCallout({
+            text: '台内霸王拧',
+            subtext: `强侧拐逃逸 · ${Math.round(revPerSec)} rev/s`,
+            tone: 'gold',
+            durationMs: 950,
+          });
+          playerCalloutShown = true;
+        } else if (hitter === 'player' && !isVersus && ev.isTrickShot) {
+          this.feverEnergy = Math.max(0, this.feverEnergy - this.armedSkillCost);
+          this.armedSkill = 'none';
+          this.armedSkillTimer = 0;
+          this.sound.playTrickShot();
+          this.sceneManager.addCameraShake(0.024);
+          this.hitStopTimer = 0.018;
+          this.effects.spawnImpactBurst(ev.point, '#a78bfa', 20, 3.8);
+          this.callbacks.onCallout({
+            text: '假动作晃点',
+            subtext: `反步急拐 · ${Math.round(kmh)} km/h`,
+            tone: 'info',
+            durationMs: 950,
+          });
+          playerCalloutShown = true;
+        } else if (hitter === 'player' && !isVersus && ev.isChanceKiller) {
+          this.addFeverEnergy(22, 'player');
+          this.sound.playFeverSmash();
+          this.sceneManager.addCameraShake(0.04);
+          this.hitStopTimer = 0.03;
+          this.effects.spawnImpactBurst(ev.point, '#fbbf24', 26, 4.4);
+          this.callbacks.onCallout({
+            text: '机会球绝杀',
+            subtext: `${Math.round(kmh)} km/h`,
+            tone: 'gold',
+            durationMs: 1050,
+          });
+          playerCalloutShown = true;
+        } else if (hitter === 'player' && !isVersus && ev.isSpinCounter) {
+          this.addFeverEnergy(28, 'player');
+          this.sound.playSpinCounter(ev.impactSpeed, ev.tangentialSpeed);
+          this.sceneManager.addCameraShake(0.022);
+          this.effects.spawnImpactBurst(ev.point, '#38bdf8', 18, 3.6);
+          this.callbacks.onCallout({
+            text: ev.isDefensiveChop ? '削球卸力' : '破旋反击',
+            subtext: `${usedRubber ? `${usedRubber.codeLabel} · ` : ''}${Math.round(revPerSec)} rev/s`,
+            tone: 'good',
+            durationMs: 850,
+          });
+          playerCalloutShown = true;
+        } else if (hitter === 'player' && !isVersus && ev.isPerfectTiming) {
+          const bonus =
+            (activeTrait.ultimateStyle === 'gold' ? 28 : 10) +
+            (ev.triggeredWoodStreak ? 16 : 0);
+          this.addFeverEnergy(18 + bonus, 'player');
+          this.sound.playPerfectTiming();
+          this.sceneManager.addCameraShake(0.02);
+          this.hitStopTimer = 0.016;
+          this.effects.spawnImpactBurst(ev.point, '#34d399', 18, 3.4);
+          this.callbacks.onCallout({
+            text: ev.triggeredWoodStreak ? '纯木手感升温' : '完美甜区',
+            subtext: `${Math.round(kmh)} km/h`,
+            tone: 'good',
+            durationMs: 850,
+          });
+          playerCalloutShown = true;
         } else {
-          this.addFeverEnergy(24 + (revPerSec >= 10 ? 12 : 0), hitter);
+          this.addFeverEnergy(22 + (revPerSec >= 10 ? 10 : 0), hitter);
           if (kmh > 64) {
             this.sceneManager.addCameraShake(0.022);
             this.hitStopTimer = 0.02;
           }
           const skin = getPaddleSkin(this.profile.getData().equippedPaddle);
-          const sparkColor =
-            spinType === 'topspin'
+          const sparkColor = ev.isDropShot
+            ? '#38bdf8'
+            : spinType === 'topspin'
               ? '#ff5a2a'
               : spinType === 'backspin'
                 ? '#38bdf8'
                 : spinType === 'sidespin'
-                  ? '#c084fc'
+                  ? '#a78bfa'
                   : skin.sparkColor;
           this.effects.spawnImpactBurst(ev.point, sparkColor, ev.impactSpeed > 10 ? 14 : 9, 2.6);
-          this.sound.playPaddleHit(ev.impactSpeed, ev.tangentialSpeed);
+          if (hitter === 'player' && !isVersus && ev.triggeredChopCounter) {
+            this.callbacks.onCallout({
+              text: '削中反攻!',
+              subtext: `桧木蓄势暴冲 · ${Math.round(kmh)} km/h`,
+              tone: 'gold',
+              durationMs: 800,
+            });
+            playerCalloutShown = true;
+          } else if (hitter === 'player' && !isVersus && ev.isDropShot) {
+            this.callbacks.onCallout({
+              text: '近网摆短',
+              tone: 'info',
+              durationMs: 650,
+            });
+            playerCalloutShown = true;
+          } else if (hitter === 'player' && !isVersus && ev.isDefensiveChop) {
+            this.callbacks.onCallout({
+              text: '强下旋削球',
+              tone: 'info',
+              durationMs: 650,
+            });
+            playerCalloutShown = true;
+          }
+        }
+
+        // Apply AI aim error bonus from Roguelike 'second_bounce_ghost' perk
+        if (hitter === 'player' && isRogueMode) {
+          this.ball.rubberAiErrorBonus =
+            (this.ball.rubberAiErrorBonus ?? 0) + this.rogueMode.getAiAimErrorBonus();
+        }
+
+        // Roguelike Golden Crit perk: chance to double this point's value!
+        if (hitter === 'player' && isRogueMode && this.rogueMode.getPerkStacks('golden_crit') > 0) {
+          const chance = this.rogueMode.getPerkStacks('golden_crit') * 0.22;
+          if (Math.random() < chance) {
+            this.matchMode.nextPlayerPointBonus = 1;
+            this.rogueMode.doublePointArmed = true;
+            this.ball.skillColor = '#facc15';
+            this.callbacks.onCallout({
+              text: '💰 黄金暴击球!',
+              subtext: '赢得本球直接得 2 分!',
+              tone: 'gold',
+              durationMs: 850,
+            });
+          }
+        }
+
+        // Apply AI posture/weakness damage & frost slow
+        if (hitter === 'player' && isMatchLike && !isVersus) {
+          const rogueBreakMult = isRogueMode ? this.rogueMode.getPostureBreakMult() : 1;
+          const dmg = this.aiOpponent.onPlayerShot(this.ball, aiDiff, {
+            postureBreakMult: activeTrait.postureBreakMult * rogueBreakMult,
+            isChanceKiller: ev.isChanceKiller,
+            ultimateStyle: ev.isFeverSmash ? activeTrait.ultimateStyle : undefined,
+            realisticSpin: this.getEffectiveRealisticSpin(),
+          });
+          if (
+            (activeTrait.ultimateStyle === 'frost' && (ev.isDropShot || ev.isTrickShot)) ||
+            (isRogueMode &&
+              this.rogueMode.getPerkStacks('frost_touch') > 0 &&
+              (ev.isDropShot || ev.isDefensiveChop))
+          ) {
+            this.aiOpponent.applyFrostSlow(2.0);
+          }
+          if (dmg.brokeGuard) {
+            this.sound.playGuardBreak();
+            if (isRogueMode && this.rogueMode.getPerkStacks('time_lord') > 0) {
+              this.bulletTimeDuration = Math.max(this.bulletTimeDuration, 1.0);
+              this.bulletTimeRemaining = Math.max(this.bulletTimeRemaining, 1.0);
+            }
+            this.callbacks.onCallout({
+              text: '🛡️ 破防! 准备扣杀机会球!',
+              subtext: '对手重心崩溃',
+              tone: 'gold',
+              durationMs: 1150,
+            });
+          } else if (!playerCalloutShown && dmg.hitWeakness && dmg.postureDamage >= 22) {
+            this.callbacks.onCallout({
+              text: '🎯 命中弱点!',
+              subtext: `重心 -${dmg.postureDamage}`,
+              tone: 'good',
+              durationMs: 750,
+            });
+          }
         }
 
         if (!isVersus && ev.owner === 'player') {
@@ -1629,6 +2662,44 @@ export class GameEngine {
       return;
     }
 
+    if (ev.type === 'target' && ev.targetId && this.mode === 'roguelike') {
+      const ring = this.rogueMode.activeRings.find((r) => r.id === ev.targetId);
+      if (ring && ring.ringEffect) {
+        this.sound.playTargetHit(true, 4);
+        this.effects.spawnImpactBurst(ev.point, ring.color, 20, 3.6);
+        switch (ring.ringEffect) {
+          case 'freeze_ai':
+            this.aiOpponent.applyFrostSlow(3.0, 0.45);
+            this.callbacks.onCallout({ text: '❄️ 冰封 AI!', subtext: '步法大幅冻结 3s', tone: 'info', durationMs: 900 });
+            break;
+          case 'giant_pad':
+            this.rogueMode.giantPadTimer = 10.0;
+            this.callbacks.onCallout({ text: '🔍 巨无霸球拍!', subtext: '10s 判定暴增!', tone: 'good', durationMs: 900 });
+            break;
+          case 'shrink_ai':
+            this.rogueMode.shrinkAiTimer = 10.0;
+            this.callbacks.onCallout({ text: '🤏 迷你敌拍!', subtext: '对手球拍缩小 10s!', tone: 'gold', durationMs: 900 });
+            break;
+          case 'energy_burst':
+            this.addFeverEnergy(50, 'player');
+            this.callbacks.onCallout({ text: '⚡ 能量爆发!', subtext: '+50 战术能量', tone: 'gold', durationMs: 900 });
+            break;
+          case 'double_point':
+            this.matchMode.nextPlayerPointBonus = 1;
+            this.rogueMode.doublePointArmed = true;
+            this.callbacks.onCallout({ text: '💰 双倍分金球!', subtext: '赢下本球直接 +2 分!', tone: 'gold', durationMs: 1000 });
+            break;
+          case 'shield_up':
+            this.shieldCharges = Math.min(2, this.shieldCharges + 1);
+            if (!this.shieldPermanent) this.shieldTimer = 14.0;
+            this.sound.playShieldSave();
+            this.callbacks.onCallout({ text: '🛡️ 护盾充能!', subtext: `当前护盾 ${this.shieldCharges} 层`, tone: 'good', durationMs: 900 });
+            break;
+        }
+      }
+      return;
+    }
+
     if (ev.type === 'net' || ev.type === 'net_cord') {
       if (ev.type === 'net_cord') this.replayManager.noteNetCord();
       this.sound.playNetHit(ev.type === 'net_cord');
@@ -1653,6 +2724,14 @@ export class GameEngine {
       }
     }
     const prof = this.profile.getData();
+    const posture = this.aiOpponent.getPostureState();
+    const weakness = getSpinStyleWeakness(posture.spinStyle);
+    const activeTrait = this.getEffectivePaddleTrait();
+    const loadout = this.profile.getSkillLoadout();
+    const slotQ = getTacticalSkill(loadout.slotQ);
+    const slotE = getTacticalSkill(loadout.slotE);
+    const bladeDef = getPaddleSkin(prof.equippedPaddle);
+    const activeRubbers = this.getActiveRubbers(prof);
     this.callbacks.onHudUpdate({
       mode: this.mode,
       paused: this.paused,
@@ -1660,6 +2739,30 @@ export class GameEngine {
       replayPlaying: this.replayManager.isPlaying(),
       feverEnergy: Math.round(this.feverEnergy),
       feverReady: this.isFeverReady('player'),
+      combat: {
+        aiPosture: posture.posture,
+        aiPostureBroken: posture.broken,
+        aiSlowed: posture.slowed,
+        aiWeaknessLabel: weakness.label,
+        armedSkill: this.armedSkill,
+        bulletTimeRemaining: this.bulletTimeRemaining,
+        bulletTimeDuration: this.bulletTimeDuration,
+        shieldCharges: this.shieldCharges,
+        powerCounterRemaining: this.powerCounterTimer,
+        dropShotActive: this.paddleController.isDropShotRequested(),
+        paddleArchetype: activeTrait.archetype,
+        paddleUltimateName: activeTrait.ultimateName,
+        slotQ,
+        slotE,
+        slotQCost: this.getEffectiveSkillCost(slotQ),
+        slotECost: this.getEffectiveSkillCost(slotE),
+        slotUltId: loadout.slotUlt,
+        bladeName: bladeDef.name,
+        forehandRubber: activeRubbers.fh,
+        backhandRubber: activeRubbers.bh,
+        isTwiddled: this.isTwiddled,
+      },
+      rogue: this.mode === 'roguelike' ? this.rogueMode.getSnapshot(this.shieldCharges) : undefined,
       telemetry: { ...this.telemetry, incomingSpinHint },
       match: this.matchMode.getSnapshot(this.settings.controlMode),
       arcade: this.arcadeMode.getSnapshot(),
