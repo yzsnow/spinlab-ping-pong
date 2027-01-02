@@ -32,7 +32,7 @@ export const TUTORIAL_LESSONS: TutorialLessonDef[] = [
     index: 2,
     title: '花式旋转发球',
     objective: '打出 3 次花式旋转发球',
-    hint: '抛球后按住 W上旋 / S下旋 / A·D侧旋 / Q·E侧上·下旋（长按空格高抛）再击球',
+    hint: '抛球后按住 W上旋 / S下旋 / A·D侧旋 / Q·E侧上·下旋（长按左键/空格高抛）再击球',
     target: 3,
     rewardCoins: 40,
   },

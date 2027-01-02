@@ -149,11 +149,15 @@ export class MatchMode {
     return this.isHighToss;
   }
 
-  getSnapshot(controlMode?: ControlMode): MatchSnapshot {
+  getSnapshot(controlMode?: ControlMode, serveHoldProgress = 0): MatchSnapshot {
     let servePrompt: string | null = null;
     if (this.phase === 'SERVE_READY' && this.server === 'player') {
       if (controlMode === 'camera') {
         servePrompt = '食指向上一挑 / 空格 抛球';
+      } else if (serveHoldProgress >= 0.44) {
+        servePrompt = '高抛蓄力就绪 · 松开左键 / 空格即高抛！';
+      } else if (serveHoldProgress > 0.08) {
+        servePrompt = '蓄力高抛中…（继续按住或松开高抛）';
       } else {
         servePrompt = '单击左键 / 空格 抛球（长按高抛）';
       }

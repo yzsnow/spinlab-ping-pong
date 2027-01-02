@@ -291,10 +291,10 @@ export class PlayerProfileManager {
             this.data.unlockedTourStage = Math.max(this.data.unlockedTourStage, tourStage + 1);
             nextTourStage = tourStage + 1;
           }
-          if (tourStage >= 3) {
+          if (tourStage >= Math.ceil(TOURNAMENT_STAGES.length / 2)) {
             this.tryUnlock('tour_semi', newly);
           }
-          if (tourStage >= 5) {
+          if (tourStage >= TOURNAMENT_STAGES.length) {
             this.tryUnlock('tour_champion', newly);
             // Automatically gift the Grand Slam Gold Paddle on winning World Finals!
             if (!this.data.unlockedPaddles.includes('gold')) {

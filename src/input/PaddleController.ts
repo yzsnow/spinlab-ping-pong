@@ -20,6 +20,9 @@ interface VelocitySample {
   timeSec: number;
 }
 
+const HIGH_TOSS_HOLD_SEC = 0.24;
+const HIGH_TOSS_AUTO_SEC = 0.55;
+
 /**
  * Unifies Desktop Mouse & Hybrid Camera tracking into a crisp PaddleState:
  *  - `mouse`: Responsive mouse (absolute OR Pointer Lock relative mode; NO vertical magnet!)
@@ -47,7 +50,11 @@ export class PaddleController {
   private swingTimer = 0;
   private pendingServe = false;
   private pendingHighToss = false;
+  private serveHoldMode = false;
+  private leftDownAtSec: number | null = null;
+  private leftHoldElapsed: number | null = null;
   private spaceDownAtSec: number | null = null;
+  private spaceHoldElapsed: number | null = null;
   private heldKeys = new Set<string>();
   private domElement: HTMLElement | null = null;
   private cleanupListeners: Array<() => void> = [];
@@ -96,9 +103,14 @@ export class PaddleController {
     const onPointerDown = (e: PointerEvent) => {
       if (e.button === 0) {
         this.mouseLeftDown = true;
-        this.swingTimer = 0.16;
-        this.pendingServe = true;
-        this.pendingHighToss = false;
+        if (this.serveHoldMode) {
+          this.leftDownAtSec = performance.now() / 1000;
+          this.leftHoldElapsed = 0;
+        } else {
+          this.swingTimer = 0.16;
+          this.pendingServe = true;
+          this.pendingHighToss = false;
+        }
       } else if (e.button === 2) {
         this.mouseRightDown = true;
       }
@@ -106,8 +118,22 @@ export class PaddleController {
     };
 
     const onPointerUp = (e: PointerEvent) => {
-      if (e.button === 0) this.mouseLeftDown = false;
-      else if (e.button === 2) this.mouseRightDown = false;
+      if (e.button === 0) {
+        this.mouseLeftDown = false;
+        if (this.leftDownAtSec !== null || this.leftHoldElapsed !== null) {
+          const wallHold =
+            this.leftDownAtSec !== null
+              ? Math.max(0, performance.now() / 1000 - this.leftDownAtSec)
+              : 0;
+          const holdSec = Math.max(this.leftHoldElapsed ?? 0, wallHold);
+          this.leftDownAtSec = null;
+          this.leftHoldElapsed = null;
+          this.pendingServe = true;
+          this.pendingHighToss = holdSec >= HIGH_TOSS_HOLD_SEC;
+        }
+      } else if (e.button === 2) {
+        this.mouseRightDown = false;
+      }
     };
 
     const onContextMenu = (e: MouseEvent) => {
@@ -122,32 +148,39 @@ export class PaddleController {
 
       if (e.code === 'Space') {
         e.preventDefault();
-        if (!e.repeat && this.spaceDownAtSec === null) {
+        if (!this.serveHoldMode) {
+          if (!e.repeat) {
+            this.pendingServe = true;
+            this.pendingHighToss = false;
+          }
+        } else if (!e.repeat && this.spaceDownAtSec === null) {
           this.spaceDownAtSec = performance.now() / 1000;
-        } else if (
-          this.spaceDownAtSec !== null &&
-          performance.now() / 1000 - this.spaceDownAtSec >= 0.60
-        ) {
-          this.spaceDownAtSec = null;
-          this.pendingServe = true;
-          this.pendingHighToss = true;
+          this.spaceHoldElapsed = 0;
         }
       }
     };
 
     const onKeyUp = (e: KeyboardEvent) => {
       this.heldKeys.delete(e.code);
-      if (e.code === 'Space' && this.spaceDownAtSec !== null) {
-        const holdSec = performance.now() / 1000 - this.spaceDownAtSec;
+      if (e.code === 'Space' && (this.spaceDownAtSec !== null || this.spaceHoldElapsed !== null)) {
+        const wallHold =
+          this.spaceDownAtSec !== null
+            ? Math.max(0, performance.now() / 1000 - this.spaceDownAtSec)
+            : 0;
+        const holdSec = Math.max(this.spaceHoldElapsed ?? 0, wallHold);
         this.spaceDownAtSec = null;
+        this.spaceHoldElapsed = null;
         this.pendingServe = true;
-        this.pendingHighToss = holdSec >= 0.24;
+        this.pendingHighToss = holdSec >= HIGH_TOSS_HOLD_SEC;
       }
     };
 
     const onBlur = () => {
       this.heldKeys.clear();
+      this.leftDownAtSec = null;
+      this.leftHoldElapsed = null;
       this.spaceDownAtSec = null;
+      this.spaceHoldElapsed = null;
       this.mouseLeftDown = false;
       this.mouseRightDown = false;
     };
@@ -179,11 +212,35 @@ export class PaddleController {
     this.domElement = null;
   }
 
+  setServeHoldMode(enabled: boolean): void {
+    this.serveHoldMode = enabled;
+    if (!enabled) {
+      this.leftDownAtSec = null;
+      this.leftHoldElapsed = null;
+      this.spaceDownAtSec = null;
+      this.spaceHoldElapsed = null;
+    }
+  }
+
+  getServeHoldProgress(): number {
+    if (this.leftHoldElapsed === null && this.spaceHoldElapsed === null) return 0;
+    const maxElapsed = Math.max(this.leftHoldElapsed ?? 0, this.spaceHoldElapsed ?? 0);
+    return clamp(maxElapsed / HIGH_TOSS_AUTO_SEC, 0, 1);
+  }
+
   feedSyntheticMouse(ndcX: number, ndcYTopDown: number, leftDown: boolean, rightDown = false): void {
     this.pointerActive = true;
     this.pointerX = ndcX;
     this.pointerY = ndcYTopDown;
-    if (leftDown && !this.mouseLeftDown) {
+    if (this.serveHoldMode) {
+      if (leftDown && !this.mouseLeftDown) {
+        this.leftHoldElapsed = 0;
+      } else if (!leftDown && this.mouseLeftDown && this.leftHoldElapsed !== null) {
+        this.pendingServe = true;
+        this.pendingHighToss = this.leftHoldElapsed >= HIGH_TOSS_HOLD_SEC;
+        this.leftHoldElapsed = null;
+      }
+    } else if (leftDown && !this.mouseLeftDown) {
       this.pendingServe = true;
       this.pendingHighToss = false;
       this.swingTimer = 0.16;
@@ -414,7 +471,8 @@ export class PaddleController {
     } else {
       // Desktop Mouse (`mouse`) — supports optional vertical & short-ball depth magnet!
       this.isCoasting = false;
-      const isPowerSwing = this.mouseLeftDown || this.swingTimer > 0;
+      const isChargingHighToss = this.serveHoldMode && this.leftHoldElapsed !== null;
+      const isPowerSwing = !isChargingHighToss && (this.mouseLeftDown || this.swingTimer > 0);
       let targetZ = isPowerSwing ? baseZ + forwardSign * 0.12 : baseZ;
 
       let targetX: number;
@@ -486,7 +544,8 @@ export class PaddleController {
       let vz = clamp(avgVz * 0.60 + instVz * 0.40, -16, 16);
 
       if (controlMode === 'mouse') {
-        const isPowerSwing = this.mouseLeftDown || this.swingTimer > 0;
+        const isChargingHighToss = this.serveHoldMode && this.leftHoldElapsed !== null;
+        const isPowerSwing = !isChargingHighToss && (this.mouseLeftDown || this.swingTimer > 0);
         const lateralSpeed = Math.hypot(vx, vy);
         if (isPowerSwing) {
           if (vy > -0.35) vy = Math.max(vy, 1.15);
@@ -506,6 +565,25 @@ export class PaddleController {
       this.paddle.vel = { x: vx, y: vy, z: vz };
       if (controlMode === 'camera' && handFrame?.detected) {
         this.coastVel = { x: vx, y: vy, z: vz };
+      }
+    }
+
+    if (this.leftHoldElapsed !== null) {
+      this.leftHoldElapsed += dt;
+      if (this.leftHoldElapsed >= HIGH_TOSS_AUTO_SEC) {
+        this.leftHoldElapsed = null;
+        this.leftDownAtSec = null;
+        this.pendingServe = true;
+        this.pendingHighToss = true;
+      }
+    }
+    if (this.spaceHoldElapsed !== null) {
+      this.spaceHoldElapsed += dt;
+      if (this.spaceHoldElapsed >= HIGH_TOSS_AUTO_SEC) {
+        this.spaceHoldElapsed = null;
+        this.spaceDownAtSec = null;
+        this.pendingServe = true;
+        this.pendingHighToss = true;
       }
     }
 

@@ -57,6 +57,7 @@ import { RefereeVisuals } from '../render/RefereeVisuals';
 import { SoundEngine } from '../audio/SoundEngine';
 import { RefereeVoice } from '../audio/RefereeVoice';
 import {
+  TOURNAMENT_STAGES,
   getPaddleSkin,
   getRubberSheet,
   getSpinStyleWeakness,
@@ -166,6 +167,7 @@ export class GameEngine {
     this.sound.setVolume(this.settings.masterVolume);
     this.sound.setMuted(this.settings.muted);
     this.sound.setCrowdEnabled(this.settings.crowdAudioEnabled);
+    this.refereeVoice.setVolume(this.settings.masterVolume);
     this.refereeVoice.setMuted(this.settings.muted);
 
     this.sceneManager = new SceneManager(container);
@@ -288,9 +290,10 @@ export class GameEngine {
         }
 
         const isMatchOver = this.matchMode.phase === 'MATCH_OVER';
+        const isGameEnd = this.matchMode.phase === 'GAME_END';
         const isDeuce = this.matchMode.getIsDeuce();
         const isMatchPoint = this.matchMode.getIsMatchPoint();
-        if (!isMatchOver && this.mode !== 'tutorial') {
+        if (!isMatchOver && !isGameEnd && this.mode !== 'tutorial') {
           const srvScore =
             this.matchMode.server === 'player'
               ? this.matchMode.playerScore
@@ -299,7 +302,18 @@ export class GameEngine {
             this.matchMode.server === 'player'
               ? this.matchMode.aiScore
               : this.matchMode.playerScore;
-          this.refereeVoice.announceScore(srvScore, rcvScore, isDeuce, isMatchPoint);
+          const gamesToWin = Math.ceil(this.matchMode.bestOfGames / 2);
+          const isDecider =
+            this.matchMode.bestOfGames === 1 ||
+            this.matchMode.playerGames === gamesToWin - 1 ||
+            this.matchMode.aiGames === gamesToWin - 1;
+          this.refereeVoice.announceScore(
+            srvScore,
+            rcvScore,
+            isDeuce,
+            isMatchPoint,
+            isDecider ? 'match' : 'game',
+          );
         }
 
         if (this.mode !== 'versus' && this.mode !== 'tutorial') {
@@ -322,8 +336,19 @@ export class GameEngine {
           this.replayManager.resetPointMeta();
         }
       },
-      onGameOver: () => {
+      onGameOver: (gameWinner) => {
         this.sound.playCrowdCheer(false);
+        if (this.mode !== 'tutorial') {
+          const winnerVoice =
+            this.mode === 'versus'
+              ? gameWinner === 'player'
+                ? 'Player one'
+                : 'Player two'
+              : gameWinner === 'player'
+                ? 'Player'
+                : this.getRivalVoiceLabel();
+          this.refereeVoice.announceGame(winnerVoice, false);
+        }
         this.applyPerGameStartBuffs();
       },
       onMatchOver: (winner, playerScore, aiScore, longestRally, playerGames, aiGames, gameHistory) => {
@@ -340,7 +365,10 @@ export class GameEngine {
 
         if (this.mode === 'versus') {
           this.sound.playCrowdCheer(true);
-          this.refereeVoice.announceGame(won ? 'Player one' : 'Player two');
+          this.refereeVoice.announceGame(
+            won ? 'Player one' : 'Player two',
+            this.matchMode.bestOfGames > 1,
+          );
           this.exitPointerLockSafe();
           const summary: MatchResultSummary = {
             mode: 'match',
@@ -411,7 +439,10 @@ export class GameEngine {
         }
 
         if (won) this.sound.playCrowdCheer(true);
-        this.refereeVoice.announceGame(won ? 'Player' : this.matchMode.rivalLabel);
+        this.refereeVoice.announceGame(
+          won ? 'Player' : this.getRivalVoiceLabel(),
+          this.matchMode.bestOfGames > 1,
+        );
         const stageNum = this.mode === 'tour' ? this.lastPlayedTourStageNum : null;
         const playedStageDef = stageNum !== null ? getTournamentStage(stageNum) : null;
         const reward = this.profile.recordMatchComplete({
@@ -432,7 +463,7 @@ export class GameEngine {
         }
 
         const headline = won
-          ? stageNum === 5
+          ? stageNum === TOURNAMENT_STAGES.length
             ? '🏆 世界总冠军!'
             : playedStageDef !== null
               ? `🎉 通关 ${playedStageDef.title}`
@@ -510,6 +541,7 @@ export class GameEngine {
 
     const unlockOnce = () => {
       this.sound.unlock();
+      this.refereeVoice.unlock();
       window.removeEventListener('pointerdown', unlockOnce);
       window.removeEventListener('keydown', unlockOnce);
     };
@@ -549,6 +581,13 @@ export class GameEngine {
       }
     };
     window.addEventListener('keydown', this.keydownHandler);
+  }
+
+  private getRivalVoiceLabel(): string {
+    if (this.mode === 'tour' && this.activeTourStage?.rivalVoiceName) {
+      return this.activeTourStage.rivalVoiceName;
+    }
+    return this.matchMode.rivalLabel;
   }
 
   private describeAiDiff(diff: GameSettings['aiDifficulty']): string {
@@ -655,6 +694,7 @@ export class GameEngine {
   openLobby(): void {
     this.inLobby = true;
     this.paused = false;
+    this.paddleController.setServeHoldMode(false);
     this.replayManager.skip();
     this.pendingResultSummary = null;
     this.sceneManager.setReplayCamera(false);
@@ -928,6 +968,7 @@ export class GameEngine {
     this.mode = mode;
     this.inLobby = false;
     this.paused = false;
+    this.paddleController.setServeHoldMode(false);
     this.sceneManager.setArenaScoreboardVisible(true);
     this.feverEnergy = 0;
     this.p2FeverEnergy = 0;
@@ -1108,6 +1149,7 @@ export class GameEngine {
     this.sound.setVolume(this.settings.masterVolume);
     this.sound.setMuted(this.settings.muted);
     this.sound.setCrowdEnabled(this.settings.crowdAudioEnabled);
+    this.refereeVoice.setVolume(this.settings.masterVolume);
     this.refereeVoice.setMuted(this.settings.muted);
     this.playerPaddleVis.setOpacity(this.settings.paddleOpacity);
 
@@ -1203,6 +1245,7 @@ export class GameEngine {
         (this.matchMode.server === 'player' || this.mode === 'versus')
       ) {
         if (this.matchMode.triggerPlayerToss(this.ball, pad.pos.x, pad.pos.z)) {
+          this.paddleController.setServeHoldMode(false);
           this.ballVisuals.clearTrail();
           this.handleServeTossVisuals(false);
         }
@@ -1513,7 +1556,10 @@ export class GameEngine {
       });
     } else {
       this.effects.spawnImpactBurst(this.ball.pos, '#fbbf24', 12, 2.6);
-      this.sound.playPaddleHit(impactSpeed, tangentialSpeed);
+      this.sound.playPaddleHit(impactSpeed, tangentialSpeed, {
+        panX: Math.max(-0.75, Math.min(0.75, this.ball.pos.x / 0.85)),
+        isFarSide: isP2,
+      });
       if (serveSpinLabel) {
         this.callbacks.onCallout({
           text: serveSpinLabel,
@@ -1688,6 +1734,12 @@ export class GameEngine {
 
     // 2. Player 1 paddle (in versus mode, ALWAYS mouse with NO vertical magnet)
     const p1Mode: ControlMode = isVersus ? 'mouse' : this.settings.controlMode;
+    const p1ServeReadyHold =
+      (isMatchLike || isTutorialServe) &&
+      !this.paddleController.calibration.isCalibrating() &&
+      this.matchMode.phase === 'SERVE_READY' &&
+      (this.matchMode.server === 'player' || isVersus);
+    this.paddleController.setServeHoldMode(p1ServeReadyHold);
     const { paddle: playerPaddle, tossTriggered, highToss, calibrationCompleted } =
       this.paddleController.update(
         nowSec,
@@ -1825,7 +1877,10 @@ export class GameEngine {
         this.matchMode.markAIServeLaunched();
         this.aiPaddleVis.triggerImpactFlash();
         this.aiPaddleVis.triggerAction('serve_topspin', 1);
-        this.sound.playPaddleHit(6.5, 4);
+        this.sound.playPaddleHit(6.5, 4, {
+          panX: Math.max(-0.75, Math.min(0.75, this.ball.pos.x / 0.85)),
+          isFarSide: true,
+        });
       }
 
       const serverIsP2 = isVersus && this.matchMode.server === 'ai';
@@ -1848,6 +1903,7 @@ export class GameEngine {
               serverIsP2 ? Boolean(p2Update?.highToss) : highToss,
             )
           ) {
+            this.paddleController.setServeHoldMode(false);
             this.replayManager.resetPointMeta();
             this.ballVisuals.clearTrail();
             this.handleServeTossVisuals(serverIsP2 ? Boolean(p2Update?.highToss) : highToss);
@@ -2076,7 +2132,7 @@ export class GameEngine {
               } else if (li === 2) {
                 this.callbacks.onCallout({
                   text: '请使用花式键位!',
-                  subtext: '抛球后按住 W/S/A/D/Q/E 或长按空格高抛再击球',
+                  subtext: '抛球后按住 W/S/A/D/Q/E 或长按左键/空格高抛再击球',
                   tone: 'warn',
                   durationMs: 1100,
                 });
@@ -2319,9 +2375,12 @@ export class GameEngine {
             ? activeRubbers.bh
             : activeRubbers.fh
           : undefined;
+      const hitPanX = Math.max(-0.75, Math.min(0.75, ev.point.x / 0.85));
       const hitAudioOpts = {
         timbre: hitter === 'player' && !isVersus ? activeTrait.timbre : ('alc' as const),
         rubberStyle: usedRubber?.acousticStyle ?? ('crisp' as const),
+        panX: hitPanX,
+        isFarSide: hitter === 'ai',
       };
       if (ev.owner === 'player' || isVersus) {
         const actorVis = hitter === 'ai' ? this.aiPaddleVis : this.playerPaddleVis;
@@ -2406,7 +2465,10 @@ export class GameEngine {
           playerCalloutShown = true;
         } else if (hitter === 'player' && !isVersus && ev.activeSkillUsed === 'power_counter') {
           this.powerCounterTimer = 0;
-          this.sound.playSpinCounter(ev.impactSpeed, ev.tangentialSpeed);
+          this.sound.playSpinCounter(ev.impactSpeed, ev.tangentialSpeed, {
+            panX: hitPanX,
+            isFarSide: false,
+          });
           this.sceneManager.addCameraShake(0.038);
           this.hitStopTimer = 0.028;
           this.effects.spawnImpactBurst(ev.point, '#facc15', 24, 4.4);
@@ -2462,7 +2524,10 @@ export class GameEngine {
           this.feverEnergy = Math.max(0, this.feverEnergy - this.armedSkillCost);
           this.armedSkill = 'none';
           this.armedSkillTimer = 0;
-          this.sound.playSpinCounter(ev.impactSpeed, ev.tangentialSpeed);
+          this.sound.playSpinCounter(ev.impactSpeed, ev.tangentialSpeed, {
+            panX: hitPanX,
+            isFarSide: false,
+          });
           this.sceneManager.addCameraShake(0.026);
           this.effects.spawnImpactBurst(ev.point, '#fb7185', 20, 3.8);
           this.callbacks.onCallout({
@@ -2502,7 +2567,10 @@ export class GameEngine {
           playerCalloutShown = true;
         } else if (hitter === 'player' && !isVersus && ev.isSpinCounter) {
           this.addFeverEnergy(28, 'player');
-          this.sound.playSpinCounter(ev.impactSpeed, ev.tangentialSpeed);
+          this.sound.playSpinCounter(ev.impactSpeed, ev.tangentialSpeed, {
+            panX: hitPanX,
+            isFarSide: false,
+          });
           this.sceneManager.addCameraShake(0.022);
           this.effects.spawnImpactBurst(ev.point, '#38bdf8', 18, 3.6);
           this.callbacks.onCallout({
@@ -2637,7 +2705,10 @@ export class GameEngine {
         }
       } else {
         this.effects.spawnImpactBurst(ev.point, '#fde68a', 8, 2.2);
-        this.sound.playPaddleHit(ev.impactSpeed, ev.tangentialSpeed);
+        this.sound.playPaddleHit(ev.impactSpeed, ev.tangentialSpeed, {
+          panX: hitPanX,
+          isFarSide: true,
+        });
       }
       return;
     }
@@ -2651,7 +2722,10 @@ export class GameEngine {
       ) {
         return;
       }
-      this.sound.playTableBounce(ev.impactSpeed, ev.type === 'table_edge');
+      this.sound.playTableBounce(ev.impactSpeed, ev.type === 'table_edge', {
+        panX: Math.max(-0.75, Math.min(0.75, ev.point.x / 0.85)),
+        isFarSide: ev.point.z < 0,
+      });
       this.effects.spawnTableRipple(ev.point, ev.type === 'table_edge' ? '#f59e0b' : '#93c5fd');
       this.recentLandings.push({
         x: ev.point.x,
@@ -2764,7 +2838,10 @@ export class GameEngine {
       },
       rogue: this.mode === 'roguelike' ? this.rogueMode.getSnapshot(this.shieldCharges) : undefined,
       telemetry: { ...this.telemetry, incomingSpinHint },
-      match: this.matchMode.getSnapshot(this.settings.controlMode),
+      match: this.matchMode.getSnapshot(
+        this.settings.controlMode,
+        this.paddleController.getServeHoldProgress(),
+      ),
       arcade: this.arcadeMode.getSnapshot(),
       versus:
         this.mode === 'versus'

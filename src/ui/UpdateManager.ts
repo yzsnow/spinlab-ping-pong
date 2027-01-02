@@ -43,7 +43,7 @@ export class UpdateManager {
   private state: UpdateStatusPayload['state'] = 'idle';
   private latestVersion: string | null = null;
   private releaseUrl = GITHUB_RELEASES_URL;
-  private currentVersion = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '1.2.0';
+  private currentVersion = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '1.2.1';
   private callbacks: UpdateManagerCallbacks;
 
   private lobbyBtn = document.getElementById('btn-lobby-update') as HTMLButtonElement | null;

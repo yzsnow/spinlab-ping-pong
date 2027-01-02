@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { MatchMode } from '../game/MatchMode';
+import { TOURNAMENT_STAGES } from '../progression/catalog';
 import { PlayerProfileManager, computeLevelFromXp } from '../progression/PlayerProfile';
 
 describe('Progression, World Tour, Armory & Achievements', () => {
@@ -43,28 +44,32 @@ describe('Progression, World Tour, Armory & Achievements', () => {
     expect(profile.getData().unlockedAchievements).toContain('collector');
   });
 
-  it('progresses through all 5 World Tour stages and gifts Grand Slam Gold Paddle on Finals victory', () => {
+  it('progresses through all 10 World Tour stages and gifts Grand Slam Gold Paddle on Finals victory', () => {
     const profile = new PlayerProfileManager();
     profile.resetForTests();
+    expect(TOURNAMENT_STAGES.length).toBe(10);
 
-    for (let stage = 1; stage <= 5; stage++) {
+    for (let stage = 1; stage <= TOURNAMENT_STAGES.length; stage++) {
       expect(profile.getData().unlockedTourStage).toBe(stage);
       const res = profile.recordMatchComplete({
         won: true,
-        playerScore: stage <= 2 ? 7 : 11,
+        playerScore: stage <= 3 ? 7 : 11,
         aiScore: stage === 1 ? 0 : 4,
         longestRally: 12,
         tourStage: stage,
       });
-      if (stage < 5) {
+      if (stage < TOURNAMENT_STAGES.length) {
         expect(res.nextTourStage).toBe(stage + 1);
       } else {
         expect(res.nextTourStage).toBeNull();
       }
+      if (stage === 5) {
+        expect(profile.getData().unlockedAchievements).toContain('tour_semi');
+      }
     }
 
     const finalData = profile.getData();
-    expect(finalData.completedTourStages).toEqual([1, 2, 3, 4, 5]);
+    expect(finalData.completedTourStages).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
     expect(finalData.unlockedAchievements).toContain('first_win');
     expect(finalData.unlockedAchievements).toContain('shutout');
     expect(finalData.unlockedAchievements).toContain('rally_10');

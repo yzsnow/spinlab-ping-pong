@@ -339,9 +339,10 @@ export class DialogsManager {
     for (const stage of TOURNAMENT_STAGES) {
       const unlocked = stage.stage <= profile.unlockedTourStage;
       const cleared = profile.completedTourStages.includes(stage.stage);
+      const isCurrent = stage.stage === profile.unlockedTourStage && !cleared;
 
       const item = document.createElement('div');
-      item.className = `tour-item${unlocked ? '' : ' locked'}`;
+      item.className = `tour-item${unlocked ? '' : ' locked'}${isCurrent ? ' current' : ''}`;
 
       const info = document.createElement('div');
       info.className = 'tour-info';

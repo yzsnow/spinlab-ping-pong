@@ -2899,6 +2899,17 @@ dialog#versus-dialog {
   gap: 8px;
 }
 
+#tour-stages-list {
+  max-height: min(520px, calc(100dvh - 190px));
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.tour-item.current {
+  border-color: var(--gold);
+  background: color-mix(in srgb, var(--gold) 8%, var(--surface-2));
+}
+
 .tour-item {
   display: flex;
   align-items: center;
