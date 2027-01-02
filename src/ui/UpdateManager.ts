@@ -28,6 +28,9 @@ export interface SpinlabDesktopBridge {
   downloadUpdate: () => Promise<{ ok: boolean }>;
   installUpdate: () => Promise<{ ok: boolean }>;
   openExternal: (url: string) => Promise<boolean>;
+  startLanHost?: (config: import('../types').LanMatchConfig) => Promise<import('../net/LanClient').LanHostStartResult>;
+  stopLanHost?: () => Promise<{ ok: boolean }>;
+  getLanStatus?: () => Promise<Record<string, unknown>>;
   onUpdateStatus: (cb: (payload: UpdateStatusPayload) => void) => () => void;
 }
 
@@ -46,7 +49,7 @@ export class UpdateManager {
   private state: UpdateStatusPayload['state'] = 'idle';
   private latestVersion: string | null = null;
   private releaseUrl = GITHUB_RELEASES_URL;
-  private currentVersion = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '1.2.3';
+  private currentVersion = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '1.3.0';
   private callbacks: UpdateManagerCallbacks;
 
   private lobbyBtn = document.getElementById('btn-lobby-update') as HTMLButtonElement | null;

@@ -12,6 +12,7 @@ const {
   isAllowedExternalUrl,
   resolveWorkingMirror,
 } = require('./updateMirrors.cjs');
+const { createLanServer } = require('./lanServer.cjs');
 
 const APP_SCHEME = 'app';
 const APP_HOST = 'spinlab';
@@ -58,6 +59,7 @@ let mainWindow = null;
 let silentCheckInProgress = false;
 let activeMirrorPrefix = UPDATE_MIRROR_PREFIXES[0];
 let activeMirrorInfo = null;
+const lanServer = createLanServer({ distDir: path.join(__dirname, '..', 'dist') });
 
 function sendUpdateStatus(payload) {
   if (mainWindow && !mainWindow.isDestroyed()) {
@@ -292,6 +294,10 @@ function registerIpcHandlers() {
     }
     return false;
   });
+
+  ipcMain.handle('lan:start-host', async (_event, config) => lanServer.start(config || {}));
+  ipcMain.handle('lan:stop-host', async () => lanServer.stop());
+  ipcMain.handle('lan:get-status', () => lanServer.getInfo());
 }
 
 function registerAppProtocol() {
@@ -461,6 +467,11 @@ app.whenReady().then(() => {
   });
 });
 
+app.on('before-quit', () => {
+  void lanServer.stop();
+});
+
 app.on('window-all-closed', () => {
+  void lanServer.stop();
   app.quit();
 });

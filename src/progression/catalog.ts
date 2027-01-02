@@ -91,7 +91,7 @@ export const PADDLE_SKINS: ReadonlyArray<PaddleSkin> = [
       passiveName: 'W968透板形变',
       passiveDesc: '全击球重心伤害 +38%；相持满 3 拍或发力爆冲提速 +8% 且二跳贴地暴窜',
       ultimateName: '潜龙破城冲',
-      ultimateDesc: '超强破防内置重炮，几乎必打穿或逼出机会高球',
+      ultimateDesc: '超强破防内置重炮，重创对手重心令其步法失衡',
       timbre: 'alc',
       shape: 'standard',
       bladeMechanic: 'w968_surge',
@@ -864,7 +864,7 @@ export const ULTIMATE_SKILLS: ReadonlyArray<UltimateSkillDef> = [
     icon: '龙',
     name: '潜龙破城冲',
     shortName: '潜龙冲',
-    description: '超强破防内置芳碳重炮（75 重心伤害），逼出机会高球。',
+    description: '超强破防内置芳碳重炮（75 重心伤害），重创对手重心令其步法失衡。',
     style: 'dragon',
   },
   {

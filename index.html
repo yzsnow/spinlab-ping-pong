@@ -7,6 +7,9 @@
       content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
     />
     <meta name="theme-color" content="#0b0d11" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="description" content="SpinLab 乒乓 · 3D 竞技与指尖体感乒乓球桌面应用" />
     <link rel="icon" href="./favicon.svg" type="image/svg+xml" />
     <title>SpinLab 乒乓</title>
@@ -53,7 +56,7 @@
                 </svg>
               </button>
               <button type="button" id="btn-lobby-update" class="update-text-btn" title="检查更新">
-                更新 · v1.2.3
+                更新 · v1.3.0
               </button>
               <button type="button" id="btn-lobby-quit" class="icon-btn quit-icon-btn" title="退出游戏" aria-label="退出游戏">
                 <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -99,6 +102,11 @@
                   <span class="row-num">03</span>
                   <span class="row-title">本地双人</span>
                   <span class="row-meta">左右分屏</span>
+                </button>
+                <button type="button" class="lobby-mode-row" data-mode-key="lan" data-cat="compete">
+                  <span class="row-num">04</span>
+                  <span class="row-title">局域网联机</span>
+                  <span class="row-meta">手机 / PC 浏览器</span>
                 </button>
 
                 <!-- Challenge -->
@@ -194,7 +202,7 @@
               rel="noopener"
               data-external-github
               class="meta-link"
-            >GitHub · <span class="app-version-text">v1.2.3</span></a>
+            >GitHub · <span class="app-version-text">v1.3.0</span></a>
             <span class="link-sep" aria-hidden="true">/</span>
             <a href="./privacy-policy.html" target="_blank" rel="noopener" class="meta-link">隐私政策</a>
           </div>
@@ -226,6 +234,7 @@
               <button type="button" class="mode-btn" data-mode="tour" role="menuitem">世界巡回赛</button>
               <button type="button" class="mode-btn active" data-mode="match" role="menuitem">11 分快战</button>
               <button type="button" class="mode-btn" data-mode="versus" role="menuitem">本地双人</button>
+              <button type="button" class="mode-btn" data-mode="lan" role="menuitem">局域网联机</button>
               <div class="dropdown-sep" role="separator"></div>
               <div class="dropdown-group-label">挑战训练</div>
               <button type="button" class="mode-btn" data-mode="roguelike" role="menuitem">狂想闯关</button>
@@ -260,7 +269,8 @@
                 <option value="legend">大师</option>
               </select>
               <span id="tour-stage-chip" class="tour-stage-chip hidden">第1站</span>
-              <div id="ai-posture-wrap" class="ai-posture-wrap hidden" title="调动或搓短削减对手重心，破防后可暴扣机会球">
+              <span id="lan-rtt-chip" class="tour-stage-chip hidden">LAN</span>
+              <div id="ai-posture-wrap" class="ai-posture-wrap hidden" title="调动或搓短削减对手重心，破防后对手步法失衡减速">
                 <div class="ai-posture-head">
                   <span id="ai-weakness-chip" class="ai-weakness-chip">弱点 · 变线</span>
                   <span id="ai-posture-val" class="ai-posture-val">100</span>
@@ -481,6 +491,13 @@
             </select>
           </label>
         </aside>
+
+        <!-- Mobile Touch Action Pad (shown on coarse pointers / phones) -->
+        <div id="mobile-touch-controls" class="mobile-touch-controls hidden" aria-label="手机触控操作">
+          <button type="button" id="btn-touch-serve-spin" class="touch-pad-btn touch-spin-btn hidden">平击</button>
+          <button type="button" id="btn-touch-serve" class="touch-pad-btn touch-serve-btn hidden">发球</button>
+          <button type="button" id="btn-touch-drop" class="touch-pad-btn touch-drop-btn">搓短</button>
+        </div>
 
         <!-- Bottom-right: Webcam PiP -->
         <aside id="webcam-pip" class="webcam-pip surface-panel" aria-label="体感预览">
@@ -774,7 +791,7 @@
                 <div class="about-card">
                   <div class="about-head">
                     <strong>SpinLab 乒乓</strong>
-                    <span class="app-version-text status-tag">v1.2.3</span>
+                    <span class="app-version-text status-tag">v1.3.0</span>
                   </div>
                   <p id="update-status-text" class="update-status-text">已启用直连加速镜像（自动多节点容灾切换）</p>
                   <div id="update-progress-wrap" class="update-progress-track hidden">
@@ -1012,7 +1029,7 @@
               <li><span><kbd>Q</kbd> / <kbd>E</kbd></span><span>释放槽位战术技能（35–45 能量）</span></li>
               <li><span><kbd>Space</kbd></span><span>满 100 能量释放终极必杀</span></li>
               <li><span><kbd>R</kbd></span><span>实战 180° 倒板互换正反手胶皮</span></li>
-              <li><span>重心破防</span><span>大角度调动与短球击破对手，弹出金色机会球</span></li>
+              <li><span>重心破防</span><span>大角度调动与短球击破对手重心，令其步法失衡减速</span></li>
             </ul>
           </div>
 
@@ -1053,6 +1070,128 @@
           <p class="modal-note">按 Esc 或 P 暂停并释放鼠标，双人对战不计入经验与积分。</p>
           <div class="pause-actions">
             <button type="button" id="btn-versus-start" class="btn btn-primary">开始对战</button>
+          </div>
+        </form>
+      </dialog>
+
+      <!-- 5c. LAN Browser Multiplayer -->
+      <dialog id="lan-dialog" closedby="any" aria-labelledby="lan-title">
+        <form method="dialog" class="modal-shell narrow-modal lan-modal">
+          <header class="modal-header">
+            <h1 id="lan-title">局域网联机</h1>
+            <button type="submit" value="close" class="icon-close-btn" aria-label="关闭局域网联机" autofocus>✕</button>
+          </header>
+
+          <div class="inline-tabs" role="tablist" aria-label="联机模式">
+            <button type="button" class="inline-tab active" data-lan-tab="host" role="tab" aria-selected="true">创建房间</button>
+            <button type="button" class="inline-tab" data-lan-tab="join" role="tab" aria-selected="false">加入房间</button>
+          </div>
+
+          <!-- Host panel -->
+          <div class="lan-panel" data-lan-panel="host" role="tabpanel">
+            <div id="lan-host-setup" class="lan-host-setup">
+              <div class="setting-row">
+                <div class="setting-info">
+                  <label for="input-lan-host-name">主机昵称</label>
+                  <small>对手界面将显示</small>
+                </div>
+                <input type="text" id="input-lan-host-name" class="lan-input" maxlength="16" value="主机 P1" />
+              </div>
+              <div class="setting-row">
+                <div class="setting-info">
+                  <label for="opt-lan-points">局分规则</label>
+                  <small>每局获胜分</small>
+                </div>
+                <select id="opt-lan-points" class="panel-select">
+                  <option value="5">5 分速战</option>
+                  <option value="11" selected>11 分标准</option>
+                </select>
+              </div>
+              <div class="setting-row">
+                <div class="setting-info">
+                  <label for="opt-lan-bestof">比赛赛制</label>
+                  <small>总局数</small>
+                </div>
+                <select id="opt-lan-bestof" class="panel-select">
+                  <option value="1">一局定胜 (BO1)</option>
+                  <option value="3" selected>三局两胜 (BO3)</option>
+                  <option value="5">五局三胜 (BO5)</option>
+                </select>
+              </div>
+              <div class="setting-row">
+                <div class="setting-info">
+                  <label for="input-lan-port">监听端口</label>
+                  <small>默认 8765（冲突自动顺延）</small>
+                </div>
+                <input type="number" id="input-lan-port" class="lan-input lan-input-sm" min="1024" max="65535" value="8765" />
+              </div>
+              <label class="setting-row switch-row">
+                <span class="setting-info">
+                  <span>真实旋转物理</span>
+                  <small>双方同步启用吃转与侧拐</small>
+                </span>
+                <input type="checkbox" id="opt-lan-realistic-spin" class="switch-input" />
+              </label>
+              <label class="setting-row switch-row">
+                <span class="setting-info">
+                  <span>必杀爆冲</span>
+                  <small>满 100 能量自动释放爆冲</small>
+                </span>
+                <input type="checkbox" id="opt-lan-fever" class="switch-input" checked />
+              </label>
+              <p id="lan-host-error" class="lan-error-text hidden"></p>
+              <div class="pause-actions">
+                <button type="button" id="btn-lan-start-host" class="btn btn-primary">启动局域网房间</button>
+              </div>
+            </div>
+
+            <div id="lan-host-waiting" class="lan-host-waiting hidden">
+              <div class="lan-wait-badge">
+                <span class="lan-pulse-dot" aria-hidden="true"></span>
+                <span id="lan-host-status-text">等待对手连接...</span>
+                <span id="lan-room-code-chip" class="status-tag tag-gold">----</span>
+              </div>
+
+              <div class="lan-url-box">
+                <code id="lan-primary-url" class="lan-url-text">http://192.168.1.100:8765</code>
+                <button type="button" id="btn-lan-copy-url" class="btn btn-secondary btn-xs">复制网址</button>
+              </div>
+
+              <div id="lan-ip-chips" class="lan-ip-chips hidden"></div>
+
+              <div id="lan-qr-box" class="lan-qr-box" aria-label="扫码加入二维码"></div>
+
+              <p class="modal-note">让对手使用手机或电脑浏览器（同一 Wi-Fi / 局域网）输入上方网址或扫码即可直接进入对局。如无法访问，请在 Windows 防火墙放行端口。</p>
+              <div class="pause-actions">
+                <button type="button" id="btn-lan-stop-host" class="btn btn-ghost">关闭房间</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Join panel -->
+          <div class="lan-panel hidden" data-lan-panel="join" role="tabpanel">
+            <div id="lan-detected-box" class="lan-detected-box hidden">
+              <strong id="lan-detected-title">已检测到主机房间</strong>
+              <small id="lan-detected-meta">11 分制 · 三局两胜</small>
+            </div>
+            <div class="setting-row">
+              <div class="setting-info">
+                <label for="input-lan-host-url">主机网址</label>
+                <small>IP 与端口</small>
+              </div>
+              <input type="text" id="input-lan-host-url" class="lan-input" placeholder="例如 192.168.1.105:8765" />
+            </div>
+            <div class="setting-row">
+              <div class="setting-info">
+                <label for="input-lan-guest-name">我的昵称</label>
+                <small>主机端将显示</small>
+              </div>
+              <input type="text" id="input-lan-guest-name" class="lan-input" maxlength="16" value="对手 P2" />
+            </div>
+            <p id="lan-join-status" class="lan-status-note hidden"></p>
+            <div class="pause-actions">
+              <button type="button" id="btn-lan-join" class="btn btn-primary">进入对局</button>
+            </div>
           </div>
         </form>
       </dialog>

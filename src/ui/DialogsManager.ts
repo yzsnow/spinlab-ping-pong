@@ -1,4 +1,5 @@
 import type {
+  LanMatchConfig,
   MatchResultSummary,
   PaddleSkinId,
   PlayerProfileData,
@@ -9,6 +10,9 @@ import type {
   TableThemeId,
   VersusConfig,
 } from '../types';
+import type { LanHostStartResult, LanServerStatus } from '../net/LanClient';
+import { buildWsUrlFromHttpOrigin, normalizeHttpUrl } from '../net/LanClient';
+import { renderQrSvg } from '../net/qrCode';
 import {
   ACHIEVEMENTS,
   DEFAULT_SKILL_LOADOUT,
@@ -43,6 +47,10 @@ export interface DialogsCallbacks {
   onResultNextTour: (nextStageNum: number) => void;
   onResultReplay: () => void;
   onStartVersus?: (cfg: VersusConfig) => void;
+  onStartLanHost?: (cfg: LanMatchConfig) => Promise<LanHostStartResult>;
+  onStopLanHost?: () => Promise<void>;
+  onJoinLan?: (wsUrl: string, guestName: string) => Promise<{ ok: boolean; error?: string }>;
+  onLanRematch?: () => void;
 }
 
 const SHORT_BLADE_DESC: Record<PaddleSkinId, { summary: string; passive: string; ult: string }> = {
@@ -132,7 +140,7 @@ const SHORT_SKILL_DESC: Record<string, string> = {
   auto_paddle: '自动使用当前装备底板的专属必杀。',
   ult_classic: '大角度强上旋重炮，落台前冲。',
   ult_cyber: '短暂心流时缓配合直线高速弹击。',
-  ult_dragon: '高破防内置重炮，逼出金色机会球。',
+  ult_dragon: '高破防内置重炮，重创对手重心令其步法失衡。',
   ult_frost: '极低贴地强下旋，冻结对手步法。',
   ult_phantom: '极限外拐侧上旋，二跳逃逸出界线。',
   ult_gold: '极限角超碳绝杀，释放后返还 25 能量。',
@@ -148,6 +156,9 @@ export class DialogsManager {
   private pauseDialog = document.getElementById('pause-dialog') as HTMLDialogElement;
   private resultDialog = document.getElementById('result-dialog') as HTMLDialogElement;
   private versusDialog = document.getElementById('versus-dialog') as HTMLDialogElement;
+  private lanDialog = document.getElementById('lan-dialog') as HTMLDialogElement;
+  private lanActiveUrl = '';
+  private lastResultMode: MatchResultSummary['mode'] | null = null;
 
   private pendingNextStage: number | null = null;
   private nextTourTimer: number | null = null;
@@ -174,6 +185,7 @@ export class DialogsManager {
       this.guideDialog,
       this.pauseDialog,
       this.versusDialog,
+      this.lanDialog,
     ]) {
       attachDialogLightDismissFallback(dlg);
     }
@@ -232,6 +244,9 @@ export class DialogsManager {
     this.bindSimpleTabs(this.profileDialog, 'data-profile-tab', 'data-profile-panel');
     // Guide Tabs
     this.bindSimpleTabs(this.guideDialog, 'data-guide-tab', 'data-guide-panel');
+    // LAN Tabs
+    this.bindSimpleTabs(this.lanDialog, 'data-lan-tab', 'data-lan-panel');
+    this.bindLanDialogHandlers();
 
     document.getElementById('btn-rogue-endless')?.addEventListener('click', () => {
       this.rogueDraftDialog.close();
@@ -298,7 +313,11 @@ export class DialogsManager {
     document.getElementById('btn-res-replay')?.addEventListener('click', () => {
       this.clearNextTourTimer();
       this.resultDialog.close();
-      callbacks.onResultReplay();
+      if (this.lastResultMode === 'lan' && this.callbacks.onLanRematch) {
+        this.callbacks.onLanRematch();
+      } else {
+        callbacks.onResultReplay();
+      }
     });
     document.getElementById('btn-res-lobby')?.addEventListener('click', () => {
       this.clearNextTourTimer();
@@ -936,6 +955,226 @@ export class DialogsManager {
     if (!this.rogueDraftDialog.open) this.rogueDraftDialog.showModal();
   }
 
+  private bindLanDialogHandlers(): void {
+    const startBtn = document.getElementById('btn-lan-start-host') as HTMLButtonElement | null;
+    const stopBtn = document.getElementById('btn-lan-stop-host') as HTMLButtonElement | null;
+    const copyBtn = document.getElementById('btn-lan-copy-url') as HTMLButtonElement | null;
+    const joinBtn = document.getElementById('btn-lan-join') as HTMLButtonElement | null;
+    const hostErr = document.getElementById('lan-host-error');
+    const hostSetup = document.getElementById('lan-host-setup');
+    const hostWaiting = document.getElementById('lan-host-waiting');
+    const joinStatus = document.getElementById('lan-join-status');
+
+    startBtn?.addEventListener('click', async () => {
+      if (!this.callbacks.onStartLanHost) return;
+      hostErr?.classList.add('hidden');
+      startBtn.disabled = true;
+      startBtn.textContent = '正在启动...';
+      const hostName = (document.getElementById('input-lan-host-name') as HTMLInputElement).value.trim() || '主机 P1';
+      const pts = Number((document.getElementById('opt-lan-points') as HTMLSelectElement).value) === 5 ? 5 : 11;
+      const boRaw = Number((document.getElementById('opt-lan-bestof') as HTMLSelectElement).value);
+      const bestOfGames: 1 | 3 | 5 = boRaw === 1 ? 1 : boRaw === 5 ? 5 : 3;
+      const port = Number((document.getElementById('input-lan-port') as HTMLInputElement).value) || 8765;
+      const realisticSpin = (document.getElementById('opt-lan-realistic-spin') as HTMLInputElement).checked;
+      const feverEnabled = (document.getElementById('opt-lan-fever') as HTMLInputElement).checked;
+
+      const res = await this.callbacks.onStartLanHost({
+        hostName,
+        targetPoints: pts,
+        bestOfGames,
+        realisticSpin,
+        feverEnabled,
+        port,
+      });
+      startBtn.disabled = false;
+      startBtn.textContent = '启动局域网房间';
+
+      if (!res.ok) {
+        if (hostErr) {
+          hostErr.textContent = res.error || '启动失败';
+          hostErr.classList.remove('hidden');
+        }
+        return;
+      }
+
+      hostSetup?.classList.add('hidden');
+      hostWaiting?.classList.remove('hidden');
+      const codeChip = document.getElementById('lan-room-code-chip');
+      if (codeChip) codeChip.textContent = res.roomCode || '----';
+      const urls = res.urls && res.urls.length > 0 ? res.urls : res.primaryUrl ? [res.primaryUrl] : [];
+      this.setLanDisplayUrl(urls[0] || `http://127.0.0.1:${res.port || port}`);
+
+      const chipsBox = document.getElementById('lan-ip-chips');
+      if (chipsBox) {
+        chipsBox.innerHTML = '';
+        if (urls.length > 1) {
+          chipsBox.classList.remove('hidden');
+          urls.forEach((u, idx) => {
+            const addr = res.addresses?.[idx];
+            const chip = document.createElement('button');
+            chip.type = 'button';
+            chip.className = `lan-ip-chip${idx === 0 ? ' active' : ''}`;
+            chip.textContent = addr ? `${addr.name} (${addr.address})` : u;
+            chip.addEventListener('click', () => {
+              chipsBox.querySelectorAll('.lan-ip-chip').forEach((el) => el.classList.remove('active'));
+              chip.classList.add('active');
+              this.setLanDisplayUrl(u);
+            });
+            chipsBox.appendChild(chip);
+          });
+        } else {
+          chipsBox.classList.add('hidden');
+        }
+      }
+    });
+
+    stopBtn?.addEventListener('click', async () => {
+      await this.callbacks.onStopLanHost?.();
+      hostWaiting?.classList.add('hidden');
+      hostSetup?.classList.remove('hidden');
+    });
+
+    copyBtn?.addEventListener('click', async () => {
+      if (!this.lanActiveUrl) return;
+      let copied = false;
+      try {
+        if (navigator.clipboard?.writeText) {
+          await navigator.clipboard.writeText(this.lanActiveUrl);
+          copied = true;
+        }
+      } catch {
+        copied = false;
+      }
+      if (!copied) {
+        const ta = document.createElement('textarea');
+        ta.value = this.lanActiveUrl;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        try {
+          copied = document.execCommand('copy');
+        } catch {
+          copied = false;
+        }
+        document.body.removeChild(ta);
+      }
+      copyBtn.textContent = copied ? '已复制 ✓' : '请手动复制';
+      window.setTimeout(() => {
+        copyBtn.textContent = '复制网址';
+      }, 1500);
+    });
+
+    joinBtn?.addEventListener('click', async () => {
+      if (!this.callbacks.onJoinLan) return;
+      const rawUrl = (document.getElementById('input-lan-host-url') as HTMLInputElement).value.trim();
+      const guestName = (document.getElementById('input-lan-guest-name') as HTMLInputElement).value.trim() || '对手 P2';
+      if (!rawUrl) {
+        if (joinStatus) {
+          joinStatus.textContent = '请输入主机网址，例如 192.168.1.105:8765';
+          joinStatus.classList.remove('hidden');
+        }
+        return;
+      }
+      let targetOrigin: string;
+      try {
+        targetOrigin = normalizeHttpUrl(rawUrl);
+      } catch {
+        if (joinStatus) {
+          joinStatus.textContent = '网址格式不正确，请输入 IP:端口';
+          joinStatus.classList.remove('hidden');
+        }
+        return;
+      }
+
+      // If running in a browser and joining a different host origin, navigate directly so assets & WS share origin cleanly
+      if (
+        !window.spinlabDesktop &&
+        (window.location.protocol === 'http:' || window.location.protocol === 'https:') &&
+        targetOrigin !== window.location.origin
+      ) {
+        window.location.href = targetOrigin;
+        return;
+      }
+
+      joinBtn.disabled = true;
+      joinBtn.textContent = '连接中...';
+      if (joinStatus) {
+        joinStatus.textContent = '正在连接主机...';
+        joinStatus.classList.remove('hidden');
+      }
+      const wsUrl = buildWsUrlFromHttpOrigin(targetOrigin, 'guest');
+      const res = await this.callbacks.onJoinLan(wsUrl, guestName);
+      joinBtn.disabled = false;
+      joinBtn.textContent = '进入对局';
+      if (!res.ok && joinStatus) {
+        joinStatus.textContent = res.error || '连接失败';
+        joinStatus.classList.remove('hidden');
+      }
+    });
+  }
+
+  private setLanDisplayUrl(url: string): void {
+    this.lanActiveUrl = url;
+    const urlEl = document.getElementById('lan-primary-url');
+    if (urlEl) urlEl.textContent = url;
+    const qrBox = document.getElementById('lan-qr-box');
+    if (qrBox) {
+      try {
+        qrBox.innerHTML = renderQrSvg(url, 172);
+      } catch {
+        qrBox.textContent = '';
+      }
+    }
+  }
+
+  openLanDialog(tab: 'host' | 'join' = 'host', detected?: LanServerStatus | null): void {
+    const tabs = Array.from(this.lanDialog.querySelectorAll<HTMLButtonElement>('[data-lan-tab]'));
+    const panels = Array.from(this.lanDialog.querySelectorAll<HTMLElement>('[data-lan-panel]'));
+    for (const t of tabs) {
+      const active = t.dataset.lanTab === tab;
+      t.classList.toggle('active', active);
+      t.setAttribute('aria-selected', String(active));
+    }
+    for (const p of panels) {
+      p.classList.toggle('hidden', p.dataset.lanPanel !== tab);
+    }
+
+    const detectedBox = document.getElementById('lan-detected-box');
+    const hostInput = document.getElementById('input-lan-host-url') as HTMLInputElement | null;
+    if (detected && detected.active) {
+      detectedBox?.classList.remove('hidden');
+      const titleEl = document.getElementById('lan-detected-title');
+      const metaEl = document.getElementById('lan-detected-meta');
+      if (titleEl) titleEl.textContent = `已检测到 ${detected.hostName} 的房间`;
+      if (metaEl) {
+        const cfg = detected.config;
+        metaEl.textContent = `${cfg?.targetPoints ?? 11} 分制 · BO${cfg?.bestOfGames ?? 3}${cfg?.realisticSpin ? ' · 真实旋转' : ''}`;
+      }
+      if (hostInput && !hostInput.value) {
+        hostInput.value = window.location.origin;
+      }
+    } else {
+      detectedBox?.classList.add('hidden');
+    }
+
+    if (!this.lanDialog.open) this.lanDialog.showModal();
+  }
+
+  closeLanDialog(): void {
+    if (this.lanDialog.open) this.lanDialog.close();
+  }
+
+  updateLanStatus(message: string): void {
+    const hostTxt = document.getElementById('lan-host-status-text');
+    if (hostTxt) hostTxt.textContent = message;
+    const joinTxt = document.getElementById('lan-join-status');
+    if (joinTxt) {
+      joinTxt.textContent = message;
+      joinTxt.classList.remove('hidden');
+    }
+  }
+
   hasAnyOpenModal(): boolean {
     return (
       this.tourDialog.open ||
@@ -946,7 +1185,8 @@ export class DialogsManager {
       this.guideDialog.open ||
       this.pauseDialog.open ||
       this.resultDialog.open ||
-      this.versusDialog.open
+      this.versusDialog.open ||
+      this.lanDialog.open
     );
   }
 
@@ -980,6 +1220,7 @@ export class DialogsManager {
 
   openResult(summary: MatchResultSummary): void {
     this.clearNextTourTimer();
+    this.lastResultMode = summary.mode;
     document.getElementById('result-headline')!.textContent = summary.headline;
     document.getElementById('result-subtitle')!.textContent = summary.subtitle;
     document.getElementById('result-score')!.textContent = summary.scoreText;

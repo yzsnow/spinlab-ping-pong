@@ -240,14 +240,13 @@ function applyPlayerAssist(
         ? 'trick'
         : 'none'
     : 'none';
-  const spinCmd: RallySpinCommand = !isFarSideP2
-    ? combat?.rallySpinCommand && combat.rallySpinCommand !== 'none'
+  const spinCmd: RallySpinCommand =
+    combat?.rallySpinCommand && combat.rallySpinCommand !== 'none'
       ? combat.rallySpinCommand
       : combat?.dropShot
         ? 'drop_shot'
-        : 'none'
-    : 'none';
-  const reqDropShot = spinCmd === 'drop_shot' || Boolean(combat?.dropShot && !isFarSideP2);
+        : 'none';
+  const reqDropShot = spinCmd === 'drop_shot' || Boolean(combat?.dropShot);
   const reqTrickShot = activeSkill === 'trick';
   const triggeredChopCounter =
     !isFarSideP2 &&
@@ -713,9 +712,9 @@ function applyPlayerAssist(
       -TABLE_HALF_WIDTH * 0.78,
       Math.min(TABLE_HALF_WIDTH * 0.78, naturalX),
     );
-    const targetZ = -0.90;
+    const targetZ = 0.90 * dirToOpponent;
     ball.spin = {
-      x: 108 * spinBoost * counterBonus,
+      x: -108 * dirToOpponent * spinBoost * counterBonus,
       y: -paddleVel.x * 6 * spinCurveMult,
       z: 0,
     };
@@ -735,14 +734,14 @@ function applyPlayerAssist(
   }
 
   if (spinCmd === 'left_sidespin' || spinCmd === 'right_sidespin') {
-    const sideDir = spinCmd === 'left_sidespin' ? 1 : -1;
+    const sideDir = (spinCmd === 'left_sidespin' ? 1 : -1) * (isFarSideP2 ? -1 : 1);
     const targetX = Math.max(
       -TABLE_HALF_WIDTH * 0.82,
       Math.min(TABLE_HALF_WIDTH * 0.82, naturalX + sideDir * -0.18),
     );
-    const targetZ = -0.92;
+    const targetZ = 0.92 * dirToOpponent;
     const sy = sideDir * 112 * spinCurveMult * counterBonus;
-    ball.spin = { x: -35 * spinBoost, y: sy, z: sy * 0.35 };
+    ball.spin = { x: 35 * dirToOpponent * spinBoost, y: sy, z: sy * 0.35 };
     const horizDist = Math.hypot(targetX - ball.pos.x, targetZ - ball.pos.z);
     const flightTime = Math.max(0.32, Math.min(0.48, horizDist / (7.0 * speedBoost)));
     ball.vel = solveShotVelocity(ball.pos, targetX, targetZ, ball.spin, flightTime, 0.082, realisticSpin);
@@ -783,7 +782,8 @@ function applyPlayerAssist(
     speedBoost;
 
   if (spinCmd === 'topspin') {
-    ball.spin.x = Math.min(ball.spin.x, -115 * spinBoost * counterBonus);
+    const mag = Math.max(Math.abs(ball.spin.x), 115 * spinBoost * counterBonus);
+    ball.spin.x = mag * dirToOpponent;
   }
 
   let targetDepth = Math.max(
@@ -904,6 +904,8 @@ export interface CollisionStepContext {
   aiPaddlePosZ?: number;
   isP2Human?: boolean;
   p2FeverReady?: boolean;
+  p2DropShot?: boolean;
+  p2RallySpinCommand?: RallySpinCommand;
   ignorePlayerPaddle?: boolean;
   ignoreAIPaddle?: boolean;
   realisticSpin?: boolean;
@@ -1086,10 +1088,10 @@ export function stepCollisions(ctx: CollisionStepContext): CollisionStepResult {
         incomingSpin,
         paddle.owner === 'ai',
         {
-          dropShot: ctx.dropShot,
-          trickShot: ctx.trickShot,
-          rallySpinCommand: ctx.rallySpinCommand,
-          activeSkillShot: ctx.activeSkillShot,
+          dropShot: paddle.owner === 'ai' ? ctx.p2DropShot : ctx.dropShot,
+          trickShot: paddle.owner === 'player' ? ctx.trickShot : undefined,
+          rallySpinCommand: paddle.owner === 'ai' ? ctx.p2RallySpinCommand : ctx.rallySpinCommand,
+          activeSkillShot: paddle.owner === 'player' ? ctx.activeSkillShot : undefined,
           spinBoostMult: ctx.spinBoostMult,
           speedBoostMult: ctx.speedBoostMult,
           paddleTrait: paddle.owner === 'player' ? ctx.paddleTrait : undefined,

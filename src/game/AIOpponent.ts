@@ -372,25 +372,15 @@ export class AIOpponent {
   /**
    * Direct realistic return velocity applied when AI makes clean paddle contact,
    * using the aerodynamics-aware RK4 solver so returns NEVER slam into the net.
-   * Returns true if the AI's posture broke and it popped up a Golden Chance Ball.
+   * When posture is broken, AI recovers with a brief stagger (slightly slower normal return)
+   * instead of automatically popping up a towering high chance ball.
    */
   applySmartReturn(ball: BallState, difficulty: AIDifficulty, realisticSpin = false): boolean {
-    const emitChanceBall = this.postureBroken || this.posture <= 15;
-    if (emitChanceBall) {
-      const targetX = (Math.random() * 2 - 1) * TABLE_HALF_WIDTH * 0.36;
-      const targetZ = 0.72 + Math.random() * 0.24;
-      const spin = { x: 8, y: 0, z: 0 };
-      clearBallCombatFlags(ball);
-      ball.vel = solveShotVelocity(ball.pos, targetX, targetZ, spin, 0.90, 0.28, realisticSpin);
-      ball.spin = spin;
-      ball.isChanceBall = true;
-      ball.skillColor = '#fbbf24';
+    const wasStaggered = this.postureBroken || this.posture <= 15;
+    if (wasStaggered) {
       this.posture = 58;
       this.postureBroken = false;
-      this.shotSpeedCapMult = 0.72;
-      this.incomingDropShot = false;
-      this.swingImpulseTimer = 0.14;
-      return true;
+      this.shotSpeedCapMult = 0.84;
     }
 
     const profile = AI_PROFILES[difficulty];
@@ -417,7 +407,7 @@ export class AIOpponent {
       targetZ = clamp(targetZ, 0.42, 1.38);
     }
 
-    const isHighBall = ball.pos.y > 1.14 && Math.random() < profile.smashChance;
+    const isHighBall = !wasStaggered && ball.pos.y > 1.14 && Math.random() < profile.smashChance;
     const spinStrength = (26 + profile.spinBias * 52) * (0.75 + Math.random() * 0.45);
     let spin = { x: 0, y: 0, z: 0 };
     if (this.spinStyle === 'chopper') {
@@ -446,8 +436,11 @@ export class AIOpponent {
             ? 0.54
             : 0.46;
     if (this.spinStyle === 'fast_drive') baseFlight *= 0.88;
-    if (this.spinStyle === 'chopper') baseFlight *= 1.12;
-    const flightTime = isHighBall ? baseFlight * 0.85 : baseFlight * (0.94 + Math.random() * 0.12);
+    if (this.spinStyle === 'chopper') baseFlight *= 1.08;
+    const flightTime = Math.min(
+      0.78,
+      isHighBall ? baseFlight * 0.85 : baseFlight * (0.94 + Math.random() * 0.12),
+    );
     const clearance = difficulty === 'rookie' || difficulty === 'club' ? 0.115 : isHighBall ? 0.065 : 0.095;
 
     ball.vel = solveShotVelocity(
@@ -462,7 +455,7 @@ export class AIOpponent {
     clearBallCombatFlags(ball);
     ball.spin = spin;
     this.incomingDropShot = false;
-    this.shotSpeedCapMult = 1.0;
+    this.shotSpeedCapMult = wasStaggered ? 0.84 : 1.0;
     this.swingImpulseTimer = 0.14;
     return false;
   }

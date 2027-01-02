@@ -4,7 +4,27 @@ export interface Vec3 {
   z: number;
 }
 
-export type GameModeId = 'tour' | 'match' | 'roguelike' | 'versus' | 'arcade' | 'practice' | 'tutorial';
+export type GameModeId = 'tour' | 'match' | 'roguelike' | 'versus' | 'lan' | 'arcade' | 'practice' | 'tutorial';
+export type LanRole = 'host' | 'guest';
+
+export interface LanMatchConfig {
+  targetPoints: 5 | 11;
+  bestOfGames: 1 | 3 | 5;
+  realisticSpin: boolean;
+  feverEnabled: boolean;
+  hostName: string;
+  port?: number;
+}
+
+export interface LanSnapshot {
+  role: LanRole;
+  connected: boolean;
+  rttMs: number | null;
+  hostName: string;
+  guestName: string;
+  waitingRematch: boolean;
+  opponentRematchRequested: boolean;
+}
 export type ControlMode = 'mouse' | 'camera';
 export type CameraViewId = 'standard' | 'low' | 'high' | 'broadcast';
 export type AssistLevel = 'casual' | 'standard' | 'pro';
@@ -548,7 +568,7 @@ export interface PlayerProfileData {
 }
 
 export interface MatchResultSummary {
-  mode: 'tour' | 'match' | 'arcade' | 'roguelike';
+  mode: 'tour' | 'match' | 'arcade' | 'roguelike' | 'lan';
   won: boolean;
   headline: string;
   subtitle: string;
@@ -601,6 +621,7 @@ export interface HudSnapshot {
   match: MatchSnapshot;
   arcade: ArcadeSnapshot;
   versus?: VersusSnapshot;
+  lan?: LanSnapshot;
   tutorial?: TutorialSnapshot;
   practice: {
     config: PracticeConfig;

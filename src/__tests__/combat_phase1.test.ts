@@ -129,7 +129,7 @@ describe('Phase 1 Combat: Posture Break, Chance Balls, Skills & Paddle Archetype
     expect(legend.getPostureState().broken).toBe(true);
   });
 
-  it('pops up a legal in-bounds Golden Chance Ball when AI posture is broken', () => {
+  it('returns a normal low/medium in-bounds shot (never an auto high lob) when AI posture is broken', () => {
     const ai = new AIOpponent();
     ai.setSpinStyle('loop_king');
     const dmgBall = createBallState();
@@ -144,14 +144,49 @@ describe('Phase 1 Combat: Posture Break, Chance Balls, Skills & Paddle Archetype
     returnBall.pos = { x: 0.1, y: 1.02, z: -1.42 };
     returnBall.active = true;
     const popped = ai.applySmartReturn(returnBall, 'legend');
-    expect(popped).toBe(true);
-    expect(returnBall.isChanceBall).toBe(true);
+    expect(popped).toBe(false);
+    expect(returnBall.isChanceBall).toBe(false);
     expect(ai.getPostureState().broken).toBe(false);
 
-    const res = simulateToTableSide(returnBall, 'player', 2.0);
-    expect(res.landed).toBe(true);
-    expect(res.inBounds).toBe(true);
-    expect(res.hitNet).toBe(false);
+    // Track trajectory height to verify it is NOT a towering high lob
+    const cds = { player: 0, ai: 0 };
+    let netCd = 0;
+    let hitNet = false;
+    let maxY = returnBall.pos.y;
+    let landed = false;
+    let inBounds = false;
+    const steps = Math.ceil(2.0 / FIXED_DT);
+    for (let i = 0; i < steps; i++) {
+      const prev = vec3Clone(returnBall.pos);
+      integrateBallRK4(returnBall.pos, returnBall.vel, returnBall.spin, FIXED_DT);
+      if (returnBall.pos.y > maxY) maxY = returnBall.pos.y;
+      const step = stepCollisions({
+        ball: returnBall,
+        prevBallPos: prev,
+        paddles: [],
+        paddleCooldowns: cds,
+        netCooldown: netCd,
+        assistLevel: 'casual',
+        subDt: FIXED_DT,
+      });
+      netCd = step.netCooldown;
+      for (const ev of step.events) {
+        if (ev.type === 'net') hitNet = true;
+        if ((ev.type === 'table' || ev.type === 'table_edge') && ev.point.z > 0) {
+          landed = true;
+          inBounds =
+            Math.abs(ev.point.x) <= TABLE_HALF_WIDTH + 0.02 &&
+            Math.abs(ev.point.z) <= TABLE_HALF_LENGTH + 0.02;
+          break;
+        }
+        if (ev.type === 'floor') break;
+      }
+      if (landed) break;
+    }
+    expect(landed).toBe(true);
+    expect(inBounds).toBe(true);
+    expect(hitNet).toBe(false);
+    expect(maxY).toBeLessThan(1.32);
   });
 
   it('allows a Golden Chance Ball killer smash to genuinely beat Legend AI', () => {

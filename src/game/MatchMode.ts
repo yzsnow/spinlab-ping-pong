@@ -394,8 +394,10 @@ export class MatchMode {
     vyPad: number,
     controlMode: ControlMode,
     isHighToss: boolean,
+    isFar = false,
   ): { spin: { x: number; y: number; z: number }; label: string | null } {
     const highBoost = isHighToss ? 1.3 : 1.0;
+    const xSign = isFar ? -1 : 1;
     let effectiveKey: ServeSpinKey = spinKey;
 
     if (effectiveKey === 'none' && controlMode === 'camera') {
@@ -449,8 +451,8 @@ export class MatchMode {
         break;
     }
 
-    spinX = Math.max(-130, Math.min(130, spinX * highBoost));
-    spinY = Math.max(-130, Math.min(130, spinY * highBoost));
+    spinX = Math.max(-130, Math.min(130, spinX * highBoost * xSign));
+    spinY = Math.max(-130, Math.min(130, spinY * highBoost * xSign));
     if (isHighToss && label) {
       label = `${label} · 高抛`;
     } else if (isHighToss) {
@@ -477,15 +479,16 @@ export class MatchMode {
     impactSpeed: number;
     tangentialSpeed: number;
   } {
+    const isFar = this.server === 'ai';
     const { spin, label: serveSpinLabel } = this.resolveServeSpin(
       spinKey,
       vxPad,
       vyPad,
       controlMode,
       this.isHighToss,
+      isFar,
     );
 
-    const isFar = this.server === 'ai';
     const dirToOpp = isFar ? 1 : -1;
     const power = Math.max(0, Math.min(1, (Math.hypot(vxPad, vyPad, vzPad) - 1.5) / 6.5));
     let targetX = Math.max(

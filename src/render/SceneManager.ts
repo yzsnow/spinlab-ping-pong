@@ -145,6 +145,7 @@ export class SceneManager {
   public readonly cameraP2: THREE.PerspectiveCamera;
 
   private currentView: CameraViewId = 'standard';
+  private perspectiveSide: 'near' | 'far' = 'near';
   private baseCamPos = new THREE.Vector3(0, 1.62, 2.76);
   private targetCamPos = new THREE.Vector3(0, 1.62, 2.76);
   private currentLookAt = new THREE.Vector3(0, 0.82, -0.34);
@@ -215,6 +216,8 @@ export class SceneManager {
     this.resizeHandler = () => this.updateViewportAndProjection();
     this.updateViewportAndProjection();
     window.addEventListener('resize', this.resizeHandler);
+    window.addEventListener('orientationchange', this.resizeHandler);
+    window.visualViewport?.addEventListener('resize', this.resizeHandler);
   }
 
   applyQualityTier(tier: 'low' | 'medium' | 'high'): void {
@@ -243,14 +246,25 @@ export class SceneManager {
     this.renderer.setSize(w, h);
   }
 
+  setPerspectiveSide(side: 'near' | 'far', immediate = false): void {
+    if (this.perspectiveSide === side && !immediate) return;
+    this.perspectiveSide = side;
+    this.setCameraView(this.currentView, immediate);
+  }
+
+  getPerspectiveSide(): 'near' | 'far' {
+    return this.perspectiveSide;
+  }
+
   setCameraView(view: CameraViewId, immediate = false): void {
     this.currentView = view;
     this.replayMode = false;
     const w = this.container.clientWidth || window.innerWidth;
     const h = Math.max(1, this.container.clientHeight || window.innerHeight);
     const rig = computeResponsiveCameraRig(w, h, view);
-    this.targetCamPos.set(rig.camX, rig.camY, rig.camZ);
-    this.targetLookAt.set(rig.lookAtX, rig.lookAtY, rig.lookAtZ);
+    const s = this.perspectiveSide === 'far' ? -1 : 1;
+    this.targetCamPos.set(rig.camX * s, rig.camY, rig.camZ * s);
+    this.targetLookAt.set(rig.lookAtX * s, rig.lookAtY, rig.lookAtZ * s);
     this.targetFov = rig.fov;
     this.followBallX = rig.followBallX;
     if (this.scene.fog instanceof THREE.FogExp2) {
@@ -293,14 +307,15 @@ export class SceneManager {
     const w = this.container.clientWidth || window.innerWidth;
     const h = Math.max(1, this.container.clientHeight || window.innerHeight);
     const rig = computeResponsiveCameraRig(w, h, this.currentView);
+    const s = this.perspectiveSide === 'far' ? -1 : 1;
 
     this.camera.aspect = rig.aspect;
     this.targetFov = rig.fov;
     this.camera.fov = rig.fov;
     this.camera.updateProjectionMatrix();
 
-    this.targetCamPos.set(rig.camX, rig.camY, rig.camZ);
-    this.targetLookAt.set(rig.lookAtX, rig.lookAtY, rig.lookAtZ);
+    this.targetCamPos.set(rig.camX * s, rig.camY, rig.camZ * s);
+    this.targetLookAt.set(rig.lookAtX * s, rig.lookAtY, rig.lookAtZ * s);
     this.followBallX = rig.followBallX;
     this.baseCamPos.copy(this.targetCamPos);
     this.currentLookAt.copy(this.targetLookAt);
@@ -812,6 +827,8 @@ export class SceneManager {
 
   dispose(): void {
     window.removeEventListener('resize', this.resizeHandler);
+    window.removeEventListener('orientationchange', this.resizeHandler);
+    window.visualViewport?.removeEventListener('resize', this.resizeHandler);
     this.renderer.dispose();
   }
 }

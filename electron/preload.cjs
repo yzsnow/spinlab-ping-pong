@@ -22,6 +22,9 @@ contextBridge.exposeInMainWorld('spinlabDesktop', {
   downloadUpdate: () => ipcRenderer.invoke('updater:download'),
   installUpdate: () => ipcRenderer.invoke('updater:install'),
   openExternal: (url) => ipcRenderer.invoke('app:open-external', url),
+  startLanHost: (config) => ipcRenderer.invoke('lan:start-host', config),
+  stopLanHost: () => ipcRenderer.invoke('lan:stop-host'),
+  getLanStatus: () => ipcRenderer.invoke('lan:get-status'),
   onUpdateStatus: (callback) => {
     const handler = (_event, payload) => callback(payload);
     ipcRenderer.on('updater:status', handler);

@@ -18,6 +18,10 @@ export interface HudCallbacks {
   onStartTour: () => void;
   onOpenTourSelect: () => void;
   onOpenVersusSetup: () => void;
+  onOpenLanSetup?: () => void;
+  onTouchDropShot?: (active: boolean) => void;
+  onTouchServe?: (highToss: boolean) => void;
+  onTouchServeSpinChange?: (key: import('../types').ServeSpinKey) => void;
   onStartTutorial: (lessonIdx?: number) => void;
   onSkipTutorialCamera: () => void;
   onDismissWelcome: () => void;
@@ -95,6 +99,17 @@ const LOBBY_MODES: ReadonlyArray<LobbyModeMeta> = [
     art: './art/mode-versus.jpg',
   },
   {
+    key: 'lan',
+    cat: 'compete',
+    indexText: '04 / LAN PVP',
+    title: '局域网联机',
+    badge: '手机 / PC 浏览器',
+    badgeTone: 'tag-ok',
+    desc: '主机创建房间后生成网址与二维码，对手用手机或电脑浏览器直连对战。',
+    primaryLabel: '创建 / 加入房间',
+    art: './art/mode-versus.jpg',
+  },
+  {
     key: 'roguelike',
     cat: 'challenge',
     indexText: '01 / ROGUE',
@@ -144,6 +159,7 @@ const MODE_LABELS: Record<GameModeId, string> = {
   tour: '世界巡回赛',
   match: '11 分快战',
   versus: '本地双人',
+  lan: '局域网联机',
   roguelike: '狂想闯关',
   arcade: '街机靶心',
   practice: '发球机训练',
@@ -250,6 +266,12 @@ export class HudManager {
   private labelOpponent = document.getElementById('label-opponent')!;
   private matchTag = document.getElementById('match-tag')!;
   private tourStageChip = document.getElementById('tour-stage-chip')!;
+  private lanRttChip = document.getElementById('lan-rtt-chip');
+  private mobileTouchControls = document.getElementById('mobile-touch-controls');
+  private btnTouchServeSpin = document.getElementById('btn-touch-serve-spin') as HTMLButtonElement | null;
+  private btnTouchServe = document.getElementById('btn-touch-serve') as HTMLButtonElement | null;
+  private btnTouchDrop = document.getElementById('btn-touch-drop') as HTMLButtonElement | null;
+  private touchServeSpinIdx = 0;
   private dotPlayerServe = document.getElementById('dot-player-serve')!;
   private dotAiServe = document.getElementById('dot-ai-serve')!;
   private quickAiDiff = document.getElementById('quick-ai-diff') as HTMLSelectElement;
@@ -499,6 +521,57 @@ export class HudManager {
       this.tutPills.appendChild(pill);
     }
 
+    // Mobile touch action pad bindings
+    if (this.btnTouchDrop) {
+      const setDrop = (active: boolean) => {
+        this.btnTouchDrop?.classList.toggle('active', active);
+        callbacks.onTouchDropShot?.(active);
+      };
+      this.btnTouchDrop.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        setDrop(true);
+      });
+      this.btnTouchDrop.addEventListener('pointerup', () => setDrop(false));
+      this.btnTouchDrop.addEventListener('pointercancel', () => setDrop(false));
+      this.btnTouchDrop.addEventListener('pointerleave', () => setDrop(false));
+    }
+    if (this.btnTouchServe) {
+      let serveDownAt = 0;
+      this.btnTouchServe.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        serveDownAt = performance.now();
+        this.btnTouchServe?.classList.add('active');
+      });
+      const finishServe = (e: PointerEvent) => {
+        if (!serveDownAt) return;
+        e.preventDefault();
+        const heldMs = performance.now() - serveDownAt;
+        serveDownAt = 0;
+        this.btnTouchServe?.classList.remove('active');
+        callbacks.onTouchServe?.(heldMs >= 260);
+      };
+      this.btnTouchServe.addEventListener('pointerup', finishServe);
+      this.btnTouchServe.addEventListener('pointercancel', () => {
+        serveDownAt = 0;
+        this.btnTouchServe?.classList.remove('active');
+      });
+    }
+    if (this.btnTouchServeSpin) {
+      const spinOrder: Array<{ key: import('../types').ServeSpinKey; label: string }> = [
+        { key: 'none', label: '平击' },
+        { key: 'topspin', label: '上旋' },
+        { key: 'backspin', label: '下旋' },
+        { key: 'left_sidespin', label: '左侧' },
+        { key: 'right_sidespin', label: '右侧' },
+      ];
+      this.btnTouchServeSpin.addEventListener('click', () => {
+        this.touchServeSpinIdx = (this.touchServeSpinIdx + 1) % spinOrder.length;
+        const cur = spinOrder[this.touchServeSpinIdx];
+        if (this.btnTouchServeSpin) this.btnTouchServeSpin.textContent = cur.label;
+        callbacks.onTouchServeSpinChange?.(cur.key);
+      });
+    }
+
     this.renderSpotlight();
   }
 
@@ -554,6 +627,7 @@ export class HudManager {
     else if (key === 'roguelike') this.callbacks.onStartRogue?.();
     else if (key === 'match') this.callbacks.onModeChange('match');
     else if (key === 'versus') this.callbacks.onOpenVersusSetup();
+    else if (key === 'lan') this.callbacks.onOpenLanSetup?.();
     else if (key === 'arcade') this.callbacks.onModeChange('arcade');
     else if (key === 'practice') this.callbacks.onModeChange('practice');
     else if (key === 'tutorial') this.callbacks.onStartTutorial();
@@ -577,6 +651,7 @@ export class HudManager {
     this.pipCameraActive = settings.controlMode === 'camera';
     this.pipBody.classList.toggle('hidden', this.pipCollapsed || !this.pipCameraActive);
     this.webcamPip.classList.toggle('compact-mouse', !this.pipCameraActive);
+    this.webcamPip.classList.toggle('non-camera-mobile', !this.pipCameraActive);
   }
 
   showCallout(event: CalloutEvent): void {
@@ -642,10 +717,12 @@ export class HudManager {
       btn.classList.toggle('active', btn.dataset.mode === snap.mode);
     }
 
+    const isLan = snap.mode === 'lan';
+    const isLanGuest = isLan && snap.lan?.role === 'guest';
     const isVersus = snap.mode === 'versus';
     const isRogue = snap.mode === 'roguelike';
     const isTutorial = snap.mode === 'tutorial';
-    const isMatchLike = snap.mode === 'match' || snap.mode === 'tour' || isVersus || isRogue;
+    const isMatchLike = snap.mode === 'match' || snap.mode === 'tour' || isVersus || isRogue || isLan;
 
     this.replayBanner.classList.toggle('hidden', !snap.replayPlaying);
 
@@ -701,28 +778,52 @@ export class HudManager {
     this.practiceDrawer.classList.toggle('hidden', snap.mode !== 'practice');
 
     if (isMatchLike) {
-      this.scorePlayer.textContent = String(snap.match.playerScore);
-      this.scoreAi.textContent = String(snap.match.aiScore);
+      const myScore = isLanGuest ? snap.match.aiScore : snap.match.playerScore;
+      const oppScore = isLanGuest ? snap.match.playerScore : snap.match.aiScore;
+      const myGames = isLanGuest ? snap.match.aiGames : snap.match.playerGames;
+      const oppGames = isLanGuest ? snap.match.playerGames : snap.match.aiGames;
+      const myServer = isLanGuest ? snap.match.server === 'ai' : snap.match.server === 'player';
+      const oppServer = isLanGuest ? snap.match.server === 'player' : snap.match.server === 'ai';
+
+      this.scorePlayer.textContent = String(myScore);
+      this.scoreAi.textContent = String(oppScore);
       const showGames = snap.match.bestOfGames > 1;
       this.gamesPlayer.classList.toggle('hidden', !showGames);
       this.gamesAi.classList.toggle('hidden', !showGames);
-      this.gamesPlayer.textContent = String(snap.match.playerGames);
-      this.gamesAi.textContent = String(snap.match.aiGames);
+      this.gamesPlayer.textContent = String(myGames);
+      this.gamesAi.textContent = String(oppGames);
       const showHist = showGames && snap.match.gameHistory.length > 0;
       this.gamesHistoryChip.classList.toggle('hidden', !showHist);
       if (showHist) {
         this.gamesHistoryChip.textContent = snap.match.gameHistory
-          .map((g) => `${g.player}-${g.ai}`)
+          .map((g) => (isLanGuest ? `${g.ai}-${g.player}` : `${g.player}-${g.ai}`))
           .join(' / ');
       }
-      this.labelOpponent.textContent = isVersus ? 'P2' : snap.match.rivalLabel;
-      this.dotPlayerServe.classList.toggle('active', snap.match.server === 'player');
-      this.dotAiServe.classList.toggle('active', snap.match.server === 'ai');
+      this.labelOpponent.textContent = isVersus
+        ? 'P2'
+        : isLan
+          ? isLanGuest
+            ? snap.lan?.hostName || '主机'
+            : snap.lan?.guestName || '对手'
+          : snap.match.rivalLabel;
+      this.dotPlayerServe.classList.toggle('active', myServer);
+      this.dotAiServe.classList.toggle('active', oppServer);
 
       this.quickAiDiff.classList.toggle('hidden', snap.mode !== 'match');
       this.tourStageChip.classList.toggle('hidden', snap.mode !== 'tour');
       if (snap.mode === 'tour' && snap.tourStage) {
         this.tourStageChip.textContent = `第 ${snap.tourStage.stage} 站`;
+      }
+      if (this.lanRttChip) {
+        this.lanRttChip.classList.toggle('hidden', !isLan);
+        if (isLan) {
+          this.lanRttChip.textContent =
+            snap.lan?.rttMs !== null && snap.lan?.rttMs !== undefined
+              ? `LAN · ${snap.lan.rttMs}ms`
+              : snap.lan?.connected
+                ? 'LAN 已连'
+                : 'LAN 断开';
+        }
       }
 
       this.matchTag.textContent = snap.match.isDeuce
@@ -817,7 +918,7 @@ export class HudManager {
     this.aiPostureWrap.classList.toggle('hidden', !showAiPosture);
     if (showAiPosture && combat) {
       this.aiWeaknessChip.textContent = combat.aiPostureBroken
-        ? '破防机会'
+        ? '重心失衡'
         : combat.aiSlowed
           ? `迟滞 · ${combat.aiWeaknessLabel}`
           : combat.aiWeaknessLabel;
@@ -827,12 +928,32 @@ export class HudManager {
       this.aiPostureFill.classList.toggle('broken', combat.aiPostureBroken || combat.aiPosture <= 15);
     }
 
-    const bulletActive = Boolean(combat && combat.bulletTimeRemaining > 0.05 && !isVersus);
+    const bulletActive = Boolean(combat && combat.bulletTimeRemaining > 0.05 && !isVersus && !isLan);
     this.bulletTimeOverlay.classList.toggle('hidden', !bulletActive);
 
-    this.skillBar.classList.toggle('hidden', isVersus);
-    this.paddleArchetypeChip.classList.toggle('hidden', isVersus);
-    this.btnHudTwiddle?.classList.toggle('hidden', isVersus);
+    this.skillBar.classList.toggle('hidden', isVersus || isLan);
+    this.paddleArchetypeChip.classList.toggle('hidden', isVersus || isLan);
+    this.btnHudTwiddle?.classList.toggle('hidden', isVersus || isLan);
+    document.getElementById('btn-hud-loadout')?.classList.toggle('hidden', isVersus || isLan);
+
+    // Mobile touch action pad visibility
+    const showTouchPad = !snap.inLobby && !isVersus && !snap.replayPlaying;
+    this.mobileTouchControls?.classList.toggle('hidden', !showTouchPad);
+    if (showTouchPad) {
+      const myServeTurn = isMatchLike
+        ? isLanGuest
+          ? snap.match.server === 'ai'
+          : snap.match.server === 'player'
+        : false;
+      const showServeBtn =
+        myServeTurn &&
+        (snap.match.phase === 'SERVE_READY' || snap.match.phase === 'SERVE_TOSS');
+      this.btnTouchServe?.classList.toggle('hidden', !showServeBtn);
+      this.btnTouchServeSpin?.classList.toggle('hidden', !showServeBtn);
+      if (this.btnTouchServe) {
+        this.btnTouchServe.textContent = snap.match.phase === 'SERVE_TOSS' ? '击球!' : '抛球';
+      }
+    }
     if (combat && !isVersus) {
       const bladeShort = (combat.bladeName ?? combat.paddleArchetype).split('·')[0].trim();
       this.paddleArchetypeChip.textContent =
@@ -876,7 +997,7 @@ export class HudManager {
       this.btnSkillUlt.classList.toggle('armed', combat.armedSkill === 'ultimate');
     }
 
-    this.updateRadar(snap.recentLandings);
+    this.updateRadar(snap.recentLandings, isLanGuest);
 
     this.trackingDot.className = `status-dot ${snap.tracking.state}`;
     this.trackingLabel.textContent = snap.tracking.label;
@@ -886,6 +1007,7 @@ export class HudManager {
       this.pipCameraActive = showCamPip;
       this.pipBody.classList.toggle('hidden', this.pipCollapsed || !showCamPip);
       this.webcamPip.classList.toggle('compact-mouse', !showCamPip);
+      this.webcamPip.classList.toggle('non-camera-mobile', !showCamPip);
       this.pipAltOverlay.classList.toggle('hidden', showCamPip);
       this.btnQuickCal.classList.toggle('hidden', !showCamPip);
     }
@@ -897,20 +1019,23 @@ export class HudManager {
     }
   }
 
-  private updateRadar(landings: HudSnapshot['recentLandings']): void {
+  private updateRadar(landings: HudSnapshot['recentLandings'], mirrorForGuest = false): void {
     const svgNS = 'http://www.w3.org/2000/svg';
     this.radarDots.innerHTML = '';
     const n = landings.length;
     for (let i = 0; i < n; i++) {
       const l = landings[i];
-      const cx = 50 + (l.x / TABLE_HALF_WIDTH) * 42;
-      const cy = 80 + (l.z / TABLE_HALF_LENGTH) * 72;
+      const lx = mirrorForGuest ? -l.x : l.x;
+      const lz = mirrorForGuest ? -l.z : l.z;
+      const cx = 50 + (lx / TABLE_HALF_WIDTH) * 42;
+      const cy = 80 + (lz / TABLE_HALF_LENGTH) * 72;
       const dot = document.createElementNS(svgNS, 'circle');
       dot.setAttribute('cx', String(Math.max(8, Math.min(92, cx))));
       dot.setAttribute('cy', String(Math.max(8, Math.min(152, cy))));
       dot.setAttribute('r', i === n - 1 ? '4.2' : '2.8');
       const opacity = (i + 1) / n;
-      dot.setAttribute('fill', l.by === 'player' ? '#d93848' : '#4f8cc9');
+      const isMine = mirrorForGuest ? l.by === 'ai' : l.by === 'player';
+      dot.setAttribute('fill', isMine ? '#d93848' : '#4f8cc9');
       dot.setAttribute('fill-opacity', String(0.3 + opacity * 0.7));
       this.radarDots.appendChild(dot);
     }

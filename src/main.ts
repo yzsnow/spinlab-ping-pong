@@ -4,10 +4,23 @@ import { DialogsManager } from './ui/DialogsManager';
 import { HudManager } from './ui/HudManager';
 import { SettingsModal } from './ui/SettingsModal';
 import { UpdateManager } from './ui/UpdateManager';
+import { fetchCurrentOriginLanStatus } from './net/LanClient';
 
 function bootstrap(): void {
   const container = document.getElementById('canvas-container');
   if (!container) throw new Error('Missing #canvas-container');
+
+  // Tag body with client environment classes for responsive/mobile rules
+  document.body.classList.toggle('is-desktop-app', Boolean(window.spinlabDesktop));
+  document.body.classList.toggle('is-web-client', !window.spinlabDesktop);
+  const updateMobileClass = () => {
+    const coarse = window.matchMedia?.('(pointer: coarse)').matches;
+    const narrow = Math.min(window.innerWidth, window.innerHeight) <= 640;
+    document.body.classList.toggle('is-mobile-device', Boolean(coarse || narrow));
+  };
+  updateMobileClass();
+  window.addEventListener('resize', updateMobileClass);
+  window.addEventListener('orientationchange', updateMobileClass);
 
   let engine!: GameEngine;
   let lastMatchOver = false;
@@ -40,6 +53,10 @@ function bootstrap(): void {
   const dialogs = new DialogsManager({
     onSelectTourStage: (stageNum) => engine.startTourStage(stageNum),
     onStartVersus: (cfg) => engine.startVersusMatch(cfg),
+    onStartLanHost: (cfg) => engine.startLanHost(cfg),
+    onStopLanHost: () => engine.stopLanHost(),
+    onJoinLan: (wsUrl, guestName) => engine.joinLanMatch(wsUrl, guestName),
+    onLanRematch: () => engine.requestLanRematch(),
     onBuyOrEquipPaddle: (id) => {
       const res = engine.buyOrEquipPaddle(id);
       dialogs.renderArmory(engine.profile.getData());
@@ -78,6 +95,10 @@ function bootstrap(): void {
     onOpenLoadout: () => dialogs.openLoadout(engine.profile.getSkillLoadout()),
     onOpenTourSelect: () => dialogs.openTourSelector(engine.profile.getData()),
     onOpenVersusSetup: () => dialogs.openVersusSetup(),
+    onOpenLanSetup: () => dialogs.openLanDialog('host'),
+    onTouchDropShot: (active) => engine.setTouchDropShot(active),
+    onTouchServe: (highToss) => engine.triggerTouchServe(highToss),
+    onTouchServeSpinChange: (key) => engine.setTouchServeSpinKey(key),
     onStartTutorial: (lessonIdx) => engine.startTutorial(lessonIdx),
     onSkipTutorialCamera: () => engine.skipTutorialCamera(),
     onDismissWelcome: () => engine.dismissWelcomeToast(),
@@ -155,6 +176,12 @@ function bootstrap(): void {
     onCloseResult: () => {
       dialogs.closeResult();
     },
+    onLanMatchStarted: () => {
+      dialogs.closeLanDialog();
+    },
+    onLanStatusChange: (status) => {
+      if (status.message) dialogs.updateLanStatus(status.message);
+    },
     onTogglePause: () => {
       if (settingsModal.isOpen()) return;
       if (engine.paused) {
@@ -182,6 +209,15 @@ function bootstrap(): void {
     onCallout: (text, subtext, tone) => hud.showCallout({ text, subtext, tone, durationMs: 2200 }),
   });
   void engine.start();
+
+  // Auto-detect active LAN room when a phone/PC browser opens the host's URL directly
+  if (!window.spinlabDesktop) {
+    void fetchCurrentOriginLanStatus().then((status) => {
+      if (status?.active && engine.inLobby) {
+        dialogs.openLanDialog('join', status);
+      }
+    });
+  }
 }
 
 bootstrap();

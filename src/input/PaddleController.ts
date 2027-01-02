@@ -41,12 +41,19 @@ export class PaddleController {
   private autoOffsetY = 0;
   private isCoasting = false;
 
-  // Mouse state
+  // Mouse / Touch state
   private pointerX = 0;
   private pointerY = 0;
   private pointerActive = false;
   private mouseLeftDown = false;
   private mouseRightDown = false;
+  private activeTouchPointerId: number | null = null;
+  private touchStartX = 0;
+  private touchStartY = 0;
+  private touchDragged = false;
+  private lastPointerType: 'mouse' | 'touch' | 'pen' = 'mouse';
+  private touchDropShot = false;
+  private touchServeSpinKey: ServeSpinKey = 'none';
   private swingTimer = 0;
   private pendingServe = false;
   private pendingHighToss = false;
@@ -84,23 +91,58 @@ export class PaddleController {
       if (rect.width <= 0 || rect.height <= 0) return;
 
       // Support Pointer Lock relative movement (used in split-screen 2P!)
-      if (document.pointerLockElement === el) {
+      if (e.pointerType !== 'touch' && document.pointerLockElement === el) {
         this.pointerX = clamp(this.pointerX + (e.movementX / Math.max(240, rect.width * 0.5)) * 2.0, -1, 1);
         this.pointerY = clamp(this.pointerY + (e.movementY / Math.max(240, rect.height)) * 2.0, -1, 1);
         this.pointerActive = true;
         return;
       }
 
-      this.pointerX = ((e.clientX - rect.left) / rect.width) * 2 - 1;
-      this.pointerY = ((e.clientY - rect.top) / rect.height) * 2 - 1;
+      const rawX = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+      const rawY = ((e.clientY - rect.top) / rect.height) * 2 - 1;
+      this.pointerX = clamp(rawX, -1, 1);
+      // Upward thumb visibility offset on touch screens so finger never hides paddle
+      this.pointerY = clamp(e.pointerType === 'touch' ? rawY - 0.16 : rawY, -1, 1);
       this.pointerActive = true;
     };
 
     const onPointerMove = (e: PointerEvent) => {
+      if (e.pointerType === 'touch') {
+        if (e.pointerId !== this.activeTouchPointerId) return;
+        if (
+          !this.touchDragged &&
+          Math.hypot(e.clientX - this.touchStartX, e.clientY - this.touchStartY) > 14
+        ) {
+          this.touchDragged = true;
+          this.leftDownAtSec = null;
+          this.leftHoldElapsed = null;
+        }
+      }
       updateCoords(e);
     };
 
     const onPointerDown = (e: PointerEvent) => {
+      if (e.pointerType === 'touch') {
+        if (this.activeTouchPointerId !== null) return;
+        this.activeTouchPointerId = e.pointerId;
+        this.lastPointerType = 'touch';
+        this.touchStartX = e.clientX;
+        this.touchStartY = e.clientY;
+        this.touchDragged = false;
+        try {
+          el.setPointerCapture?.(e.pointerId);
+        } catch {
+          // Ignore if browser rejects capture
+        }
+        if (this.serveHoldMode) {
+          this.leftDownAtSec = performance.now() / 1000;
+          this.leftHoldElapsed = 0;
+        }
+        updateCoords(e);
+        return;
+      }
+
+      this.lastPointerType = e.pointerType === 'pen' ? 'pen' : 'mouse';
       if (e.button === 0) {
         this.mouseLeftDown = true;
         if (this.serveHoldMode) {
@@ -118,6 +160,37 @@ export class PaddleController {
     };
 
     const onPointerUp = (e: PointerEvent) => {
+      if (e.pointerType === 'touch') {
+        if (e.pointerId !== this.activeTouchPointerId) return;
+        this.activeTouchPointerId = null;
+        if (e.type === 'pointercancel') {
+          this.leftDownAtSec = null;
+          this.leftHoldElapsed = null;
+          return;
+        }
+        if (!this.touchDragged) {
+          if (this.leftDownAtSec !== null || this.leftHoldElapsed !== null) {
+            const wallHold =
+              this.leftDownAtSec !== null
+                ? Math.max(0, performance.now() / 1000 - this.leftDownAtSec)
+                : 0;
+            const holdSec = Math.max(this.leftHoldElapsed ?? 0, wallHold);
+            this.leftDownAtSec = null;
+            this.leftHoldElapsed = null;
+            this.pendingServe = true;
+            this.pendingHighToss = holdSec >= HIGH_TOSS_HOLD_SEC;
+          } else {
+            this.swingTimer = 0.16;
+            this.pendingServe = true;
+            this.pendingHighToss = false;
+          }
+        } else {
+          this.leftDownAtSec = null;
+          this.leftHoldElapsed = null;
+        }
+        return;
+      }
+
       if (e.button === 0) {
         this.mouseLeftDown = false;
         if (this.leftDownAtSec !== null || this.leftHoldElapsed !== null) {
@@ -177,6 +250,8 @@ export class PaddleController {
 
     const onBlur = () => {
       this.heldKeys.clear();
+      this.activeTouchPointerId = null;
+      this.touchDropShot = false;
       this.leftDownAtSec = null;
       this.leftHoldElapsed = null;
       this.spaceDownAtSec = null;
@@ -249,16 +324,42 @@ export class PaddleController {
     this.mouseRightDown = rightDown;
   }
 
+  setTouchDropShot(active: boolean): void {
+    this.touchDropShot = active;
+  }
+
+  setTouchServeSpinKey(key: ServeSpinKey): void {
+    this.touchServeSpinKey = key;
+  }
+
+  triggerTouchServe(highToss = false): void {
+    this.lastPointerType = 'touch';
+    this.leftDownAtSec = null;
+    this.leftHoldElapsed = null;
+    this.pendingServe = true;
+    this.pendingHighToss = highToss;
+    this.swingTimer = 0.16;
+  }
+
+  isTouchMode(): boolean {
+    return this.lastPointerType === 'touch';
+  }
+
+  isPowerSwingActive(): boolean {
+    const isChargingHighToss = this.serveHoldMode && this.leftHoldElapsed !== null;
+    return !isChargingHighToss && (this.mouseLeftDown || this.swingTimer > 0);
+  }
+
   isRightMouseHeld(): boolean {
-    return this.mouseRightDown;
+    return this.mouseRightDown || this.touchDropShot;
   }
 
   isDropShotRequested(): boolean {
-    return this.mouseRightDown || this.heldKeys.has('KeyS');
+    return this.mouseRightDown || this.touchDropShot || this.heldKeys.has('KeyS');
   }
 
   getRallySpinCommand(): RallySpinCommand {
-    if (this.mouseRightDown) return 'drop_shot';
+    if (this.mouseRightDown || this.touchDropShot) return 'drop_shot';
     if (this.heldKeys.has('KeyS')) {
       return this.mouseLeftDown || this.swingTimer > 0 ? 'backspin_chop' : 'drop_shot';
     }
@@ -278,6 +379,7 @@ export class PaddleController {
   }
 
   getActiveServeSpinKey(): ServeSpinKey {
+    if (this.touchServeSpinKey !== 'none') return this.touchServeSpinKey;
     if (this.heldKeys.has('KeyQ')) return 'side_topspin';
     if (this.heldKeys.has('KeyE')) return 'side_backspin';
     if (this.heldKeys.has('KeyW')) return 'topspin';
@@ -501,6 +603,16 @@ export class PaddleController {
           b.pos.z < baseZ
         ) {
           targetZ = clamp(b.pos.z + 0.08, 1.12, targetZ);
+        } else if (
+          b &&
+          b.active &&
+          isFarSide &&
+          b.vel.z < -0.25 &&
+          b.bouncesOnAI >= 1 &&
+          b.pos.z < -0.65 &&
+          b.pos.z > baseZ
+        ) {
+          targetZ = clamp(b.pos.z - 0.08, targetZ, -1.12);
         }
       }
 
@@ -545,8 +657,10 @@ export class PaddleController {
 
       if (controlMode === 'mouse') {
         const isChargingHighToss = this.serveHoldMode && this.leftHoldElapsed !== null;
-        const isPowerSwing = !isChargingHighToss && (this.mouseLeftDown || this.swingTimer > 0);
         const lateralSpeed = Math.hypot(vx, vy);
+        const isTouchSwipePower = this.lastPointerType === 'touch' && lateralSpeed > 2.8;
+        const isPowerSwing =
+          !isChargingHighToss && (this.mouseLeftDown || this.swingTimer > 0 || isTouchSwipePower);
         if (isPowerSwing) {
           if (vy > -0.35) vy = Math.max(vy, 1.15);
           vz = forwardSign * Math.max(Math.abs(vz), 5.4 + Math.min(2.6, lateralSpeed * 0.25));

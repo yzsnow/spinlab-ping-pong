@@ -9,12 +9,18 @@ import type {
   GameModeId,
   GameSettings,
   HudSnapshot,
+  LanMatchConfig,
+  LanRole,
   MatchResultSummary,
+  MatchSnapshot,
   PaddleSkinId,
+  PaddleState,
   PaddleTrait,
   PracticeConfig,
+  RallySpinCommand,
   RoguePerkId,
   RubberId,
+  ServeSpinKey,
   ShotTelemetry,
   SkillLoadout,
   SpinPreset,
@@ -26,6 +32,17 @@ import type {
 } from '../types';
 import { DEFAULT_SETTINGS } from '../types';
 import {
+  LanClient,
+  type LanEventPacket,
+  type LanGuestInputPacket,
+  type LanGuestServeActionPacket,
+  type LanHostStartResult,
+  type LanStatePacket,
+  serializeBall,
+  serializePaddle,
+  serializeVec3,
+} from '../net/LanClient';
+import {
   applyAirWobble,
   classifySpin,
   createBallState,
@@ -33,7 +50,10 @@ import {
   vec3Clone,
   vec3Lerp,
 } from '../physics/BallPhysics';
-import { FIXED_DT } from '../physics/constants';
+import {
+  FIXED_DT,
+  PADDLE_RADIUS,
+} from '../physics/constants';
 import { stepCollisions } from '../physics/Collision';
 import {
   predictInterceptAtZ,
@@ -78,6 +98,8 @@ export interface EngineCallbacks {
   onRogueDraftOpen?: () => void;
   onCloseResult?: () => void;
   onTogglePause?: () => void;
+  onLanMatchStarted?: (role: LanRole) => void;
+  onLanStatusChange?: (status: { state: 'waiting' | 'connected' | 'disconnected' | 'error'; message?: string }) => void;
 }
 
 export class GameEngine {
@@ -92,6 +114,64 @@ export class GameEngine {
   private pendingNextTourStage: number | null = null;
   private matchOverGraceTimer = 0;
   private versusConfig: VersusConfig = { targetPoints: 11, bestOfGames: 3, leftSideControl: 'mouse' };
+  private lanClient!: LanClient;
+  private lanRole: LanRole | null = null;
+  private lanConfig: LanMatchConfig | null = null;
+  private lanHostName = '主机 P1';
+  private lanGuestName = '对手 P2';
+  private lanConnected = false;
+  private lanRttMs: number | null = null;
+  private lanSendAccum = 0;
+  private lanWaitingRematch = false;
+  private lanOpponentRematch = false;
+  private remoteGuestPaddle: PaddleState = {
+    pos: { x: 0, y: 1.02, z: -1.42 },
+    prevPos: { x: 0, y: 1.02, z: -1.42 },
+    vel: { x: 0, y: 0, z: 0 },
+    normal: { x: 0, y: 0.08, z: 0.99 },
+    prevNormal: { x: 0, y: 0.08, z: 0.99 },
+    radius: PADDLE_RADIUS,
+    owner: 'ai',
+    isForehand: true,
+  };
+  private remoteGuestTargetPos = { x: 0, y: 1.02, z: -1.42 };
+  private remoteGuestTargetVel = { x: 0, y: 0, z: 0 };
+  private remoteGuestTargetNormal = { x: 0, y: 0.08, z: 0.99 };
+  private remoteGuestDropShot = false;
+  private remoteGuestSpinCmd: RallySpinCommand = 'none';
+  private remoteGuestServeSpinKey: ServeSpinKey = 'none';
+  private remoteHostPaddle: PaddleState = {
+    pos: { x: 0, y: 1.02, z: 1.42 },
+    prevPos: { x: 0, y: 1.02, z: 1.42 },
+    vel: { x: 0, y: 0, z: 0 },
+    normal: { x: 0, y: 0.08, z: -0.99 },
+    prevNormal: { x: 0, y: 0.08, z: -0.99 },
+    radius: PADDLE_RADIUS,
+    owner: 'player',
+    isForehand: true,
+  };
+  private remoteHostTargetPos = { x: 0, y: 1.02, z: 1.42 };
+  private remoteHostTargetVel = { x: 0, y: 0, z: 0 };
+  private remoteHostTargetNormal = { x: 0, y: 0.08, z: -0.99 };
+  private guestMatchSnapshot: MatchSnapshot = {
+    phase: 'SERVE_READY',
+    playerScore: 0,
+    aiScore: 0,
+    targetPoints: 11,
+    bestOfGames: 3,
+    playerGames: 0,
+    aiGames: 0,
+    currentGameNumber: 1,
+    gameHistory: [],
+    server: 'player',
+    isDeuce: false,
+    isMatchPoint: false,
+    winner: null,
+    rallyHits: 0,
+    longestRally: 0,
+    servePrompt: null,
+    rivalLabel: '主机 P1',
+  };
   private feverEnergy = 0; // P1 0..100
   private p2FeverEnergy = 0; // P2 0..100 (versus mode)
   private armedSkill: ArmedSkillId = 'none';
@@ -271,6 +351,9 @@ export class GameEngine {
         this.armedSkillTimer = 0;
         this.powerCounterTimer = 0;
         this.lastPlayerShotWasChop = false;
+        if (this.mode === 'lan' && this.lanRole === 'host') {
+          this.sendLanEvent({ type: 'lan_event', ev: 'point', winner, rallyHits });
+        }
         if (this.mode === 'roguelike') {
           this.rogueMode.resetRingsForPoint();
         }
@@ -338,6 +421,9 @@ export class GameEngine {
       },
       onGameOver: (gameWinner) => {
         this.sound.playCrowdCheer(false);
+        if (this.mode === 'lan' && this.lanRole === 'host') {
+          this.sendLanEvent({ type: 'lan_event', ev: 'game_over', winner: gameWinner });
+        }
         if (this.mode !== 'tutorial') {
           const winnerVoice =
             this.mode === 'versus'
@@ -362,6 +448,42 @@ export class GameEngine {
           this.matchMode.bestOfGames > 1
             ? `大比分 ${playerGames}:${aiGames}（${gameHistory.map((g) => `${g.player}-${g.ai}`).join(' / ')}）`
             : `${playerScore} : ${aiScore}`;
+
+        if (this.mode === 'lan' && this.lanRole === 'host') {
+          this.sound.playCrowdCheer(true);
+          this.sendLanEvent({
+            type: 'lan_event',
+            ev: 'match_over',
+            winner,
+            playerScore,
+            aiScore,
+            playerGames,
+            aiGames,
+            longestRally,
+            gameHistory,
+            scoreText,
+            maxSpeedKmh: Math.round(this.sessionMaxSpeedKmh),
+            maxSpinRev: Math.round(this.sessionMaxSpinRev),
+          });
+          this.lanWaitingRematch = false;
+          this.lanOpponentRematch = false;
+          this.callbacks.onResultSummary({
+            mode: 'lan',
+            won,
+            headline: won ? '🏆 对战获胜!' : `惜败 ${this.lanGuestName}`,
+            subtitle: `局域网联机 · ${this.matchMode.bestOfGames}局${Math.ceil(this.matchMode.bestOfGames / 2)}胜制`,
+            scoreText,
+            coinsEarned: 0,
+            xpEarned: 0,
+            maxSpeedKmh: Math.round(this.sessionMaxSpeedKmh),
+            maxSpinRev: Math.round(this.sessionMaxSpinRev),
+            highlightStatLabel: '最长对拉',
+            highlightStatValue: `${longestRally} 拍`,
+            newAchievements: [],
+            nextTourStage: null,
+          });
+          return;
+        }
 
         if (this.mode === 'versus') {
           this.sound.playCrowdCheer(true);
@@ -539,6 +661,106 @@ export class GameEngine {
       onCallout: (ev) => this.callbacks.onCallout(ev),
     });
 
+    this.lanClient = new LanClient({
+      onPeerJoined: (guestName) => {
+        if (this.lanRole !== 'host' || !this.lanConfig) return;
+        this.lanGuestName = (guestName || '对手 P2').slice(0, 16);
+        this.lanConnected = true;
+        this.lanWaitingRematch = false;
+        this.lanOpponentRematch = false;
+        this.callbacks.onLanStatusChange?.({ state: 'connected', message: `${this.lanGuestName} 已加入` });
+        this.beginLanHostMatch();
+      },
+      onPeerLeft: () => {
+        if (this.lanRole !== 'host') return;
+        this.lanConnected = false;
+        this.lanRttMs = null;
+        this.callbacks.onLanStatusChange?.({ state: 'disconnected', message: '对手已断开连接' });
+        if (this.mode === 'lan' && !this.inLobby) {
+          this.paused = true;
+          this.callbacks.onCallout({
+            text: '对手已断开连接',
+            subtext: '等待对方重连，或返回大厅',
+            tone: 'warn',
+            durationMs: 2600,
+          });
+          this.emitHud();
+        }
+      },
+      onHostLeft: () => {
+        if (this.lanRole !== 'guest') return;
+        this.lanConnected = false;
+        this.lanRttMs = null;
+        this.callbacks.onLanStatusChange?.({ state: 'disconnected', message: '主机已关闭房间' });
+        this.callbacks.onCallout({
+          text: '主机已关闭房间',
+          subtext: '已自动返回主大厅',
+          tone: 'warn',
+          durationMs: 2400,
+        });
+        this.lanRole = null;
+        this.openLobby();
+      },
+      onWelcome: (payload) => {
+        this.lanConfig = payload.config;
+        this.lanHostName = payload.hostName || payload.config?.hostName || '主机 P1';
+        this.lanConnected = true;
+        this.callbacks.onLanStatusChange?.({ state: 'connected', message: `已连接主机 ${this.lanHostName}` });
+      },
+      onStart: (payload) => {
+        this.beginLanGuestMatch(payload.config, payload.hostName, payload.guestName);
+      },
+      onState: (packet) => {
+        if (this.mode === 'lan' && this.lanRole === 'guest') {
+          this.applyLanStatePacket(packet);
+        }
+      },
+      onGuestInput: (packet) => {
+        if (this.mode === 'lan' && this.lanRole === 'host') {
+          this.applyLanGuestInput(packet);
+        }
+      },
+      onGuestServeAction: (packet) => {
+        if (this.mode === 'lan' && this.lanRole === 'host') {
+          this.handleLanGuestServeAction(packet);
+        }
+      },
+      onEvent: (packet) => {
+        if (this.mode === 'lan' && this.lanRole === 'guest') {
+          this.applyLanEventPacket(packet);
+        }
+      },
+      onRematch: () => {
+        this.lanOpponentRematch = true;
+        if (this.lanRole === 'host' && this.lanWaitingRematch) {
+          this.beginLanHostMatch();
+        } else if (this.lanRole === 'host') {
+          this.callbacks.onCallout({
+            text: `${this.lanGuestName} 请求再来一局`,
+            subtext: '点击「再来一局」立即开始',
+            tone: 'info',
+            durationMs: 2200,
+          });
+          this.emitHud();
+        } else {
+          this.callbacks.onCallout({
+            text: `${this.lanHostName} 已准备好`,
+            subtext: '点击「再来一局」立即开始',
+            tone: 'info',
+            durationMs: 2200,
+          });
+          this.emitHud();
+        }
+      },
+      onError: (message) => {
+        this.callbacks.onLanStatusChange?.({ state: 'error', message });
+        this.callbacks.onCallout({ text: '局域网提示', subtext: message, tone: 'warn', durationMs: 2400 });
+      },
+      onRttUpdate: (rttMs) => {
+        this.lanRttMs = rttMs;
+      },
+    });
+
     const unlockOnce = () => {
       this.sound.unlock();
       this.refereeVoice.unlock();
@@ -594,8 +816,17 @@ export class GameEngine {
     return diff === 'rookie' ? '新手' : diff === 'club' ? '进阶' : diff === 'pro' ? '专业' : '大满贯';
   }
 
+  private isMobileDevice(): boolean {
+    if (typeof window === 'undefined') return false;
+    return (
+      window.matchMedia?.('(pointer: coarse)').matches ||
+      Math.min(window.innerWidth, window.innerHeight) <= 640
+    );
+  }
+
   private applyGraphicsQuality(setting: GameSettings['graphicsQuality']): void {
-    this.currentQualityTier = setting === 'auto' ? 'high' : setting;
+    this.currentQualityTier =
+      setting === 'auto' ? (this.isMobileDevice() ? 'medium' : 'high') : setting;
     this.perfFrames = 0;
     this.perfAccumSec = 0;
     this.perfLowStreak = 0;
@@ -687,6 +918,11 @@ export class GameEngine {
     this.cleanupFullscreenListener?.();
     this.exitPointerLockSafe();
     this.handTracker.stop();
+    if (this.lanRole === 'host') {
+      void this.lanClient.stopHostSession();
+    } else {
+      this.lanClient.disconnect();
+    }
     this.paddleController.detachInputElement();
     this.sceneManager.dispose();
   }
@@ -694,6 +930,21 @@ export class GameEngine {
   openLobby(): void {
     this.inLobby = true;
     this.paused = false;
+    if (this.mode === 'lan') {
+      if (this.lanRole === 'host') {
+        void this.lanClient.stopHostSession();
+      } else {
+        this.lanClient.disconnect();
+      }
+      this.lanRole = null;
+      this.lanConnected = false;
+      this.lanRttMs = null;
+      this.lanWaitingRematch = false;
+      this.lanOpponentRematch = false;
+    }
+    this.sceneManager.setPerspectiveSide('near', true);
+    this.playerPaddleVis.setOpacity(this.settings.paddleOpacity);
+    this.aiPaddleVis.setOpacity(1);
     this.paddleController.setServeHoldMode(false);
     this.replayManager.skip();
     this.pendingResultSummary = null;
@@ -704,6 +955,504 @@ export class GameEngine {
     this.sceneManager.applyTableTheme(getTableTheme(this.profile.getData().equippedTheme));
     void this.activateControlHardware(this.settings.controlMode);
     this.emitHud();
+  }
+
+  setTouchDropShot(active: boolean): void {
+    this.paddleController.setTouchDropShot(active);
+  }
+
+  setTouchServeSpinKey(key: ServeSpinKey): void {
+    this.paddleController.setTouchServeSpinKey(key);
+  }
+
+  triggerTouchServe(highToss = false): void {
+    this.sound.unlock();
+    if (this.mode === 'lan' && this.lanRole === 'guest') {
+      const spinKey = this.paddleController.getActiveServeSpinKey();
+      if (this.guestMatchSnapshot.phase === 'SERVE_READY' && this.guestMatchSnapshot.server === 'ai') {
+        this.lanClient.send({ type: 'guest_serve_action', action: 'toss', highToss, spinKey });
+      } else if (this.guestMatchSnapshot.phase === 'SERVE_TOSS' && this.guestMatchSnapshot.server === 'ai') {
+        this.lanClient.send({ type: 'guest_serve_action', action: 'strike', highToss, spinKey });
+      } else {
+        this.paddleController.triggerTouchServe(highToss);
+      }
+      return;
+    }
+    this.paddleController.triggerTouchServe(highToss);
+  }
+
+  async startLanHost(config: LanMatchConfig): Promise<LanHostStartResult> {
+    this.lanRole = 'host';
+    this.lanConfig = config;
+    this.lanHostName = config.hostName || '主机 P1';
+    this.lanConnected = false;
+    this.lanRttMs = null;
+    const res = await this.lanClient.startHostSession(config);
+    if (!res.ok) {
+      this.lanRole = null;
+    } else {
+      this.callbacks.onLanStatusChange?.({ state: 'waiting', message: '等待对手连接...' });
+    }
+    return res;
+  }
+
+  async stopLanHost(): Promise<void> {
+    await this.lanClient.stopHostSession();
+    this.lanRole = null;
+    this.lanConnected = false;
+    this.lanRttMs = null;
+    if (this.mode === 'lan' && !this.inLobby) {
+      this.openLobby();
+    }
+  }
+
+  async joinLanMatch(wsUrl: string, guestName: string): Promise<{ ok: boolean; error?: string }> {
+    this.lanRole = 'guest';
+    this.lanGuestName = guestName.trim().slice(0, 16) || '对手 P2';
+    this.lanConnected = false;
+    this.lanRttMs = null;
+    const res = await this.lanClient.connectAsGuest(wsUrl, this.lanGuestName);
+    if (!res.ok) {
+      this.lanRole = null;
+    }
+    return res;
+  }
+
+  requestLanRematch(): void {
+    if (this.mode !== 'lan') return;
+    this.lanWaitingRematch = true;
+    this.lanClient.send({ type: 'lan_rematch' });
+    if (this.lanRole === 'host' && this.lanOpponentRematch) {
+      this.beginLanHostMatch();
+    } else {
+      this.callbacks.onCallout({
+        text: '已请求再来一局',
+        subtext: '等待对方确认...',
+        tone: 'info',
+        durationMs: 1800,
+      });
+      this.emitHud();
+    }
+  }
+
+  private beginLanHostMatch(): void {
+    const cfg = this.lanConfig;
+    if (!cfg) return;
+    this.mode = 'lan';
+    this.lanRole = 'host';
+    this.inLobby = false;
+    this.paused = false;
+    this.lanWaitingRematch = false;
+    this.lanOpponentRematch = false;
+    this.lanSendAccum = 0;
+    this.matchOverGraceTimer = 0;
+    this.feverEnergy = 0;
+    this.p2FeverEnergy = 0;
+    this.sessionMaxSpeedKmh = 0;
+    this.sessionMaxSpinRev = 0;
+    this.ballVisuals.clearTrail();
+    this.ball = createBallState();
+    this.recentLandings = [];
+    this.paddleCooldowns = { player: 0, ai: 0 };
+    this.netCooldown = 0;
+    this.sceneManager.setArenaScoreboardVisible(true);
+    this.sceneManager.setPerspectiveSide('near', true);
+    this.sceneManager.applyTableTheme(getTableTheme(this.profile.getData().equippedTheme));
+    this.playerPaddleVis.setOpacity(this.settings.paddleOpacity);
+    this.aiPaddleVis.setOpacity(1);
+    this.aiPaddleVis.setRivalColor('#38bdf8');
+    this.aiPaddleVis.setScaleMultiplier(1.0);
+    this.playerPaddleVis.setScaleMultiplier(1.0);
+    this.refereeVis.setVisible(true);
+    this.refereeVis.setStanding(false);
+    this.matchMode.setHumanP2(true);
+    this.matchMode.configureMatch(cfg.targetPoints, this.lanGuestName, cfg.bestOfGames);
+    this.matchMode.reset();
+    this.remoteGuestPaddle.pos = { x: 0, y: 1.02, z: -1.42 };
+    this.remoteGuestPaddle.prevPos = { x: 0, y: 1.02, z: -1.42 };
+    this.remoteGuestTargetPos = { x: 0, y: 1.02, z: -1.42 };
+    this.remoteGuestDropShot = false;
+    this.remoteGuestSpinCmd = 'none';
+    this.remoteGuestServeSpinKey = 'none';
+
+    this.lanClient.send({
+      type: 'lan_start',
+      config: cfg,
+      hostName: this.lanHostName,
+      guestName: this.lanGuestName,
+    });
+    this.callbacks.onCloseResult?.();
+    this.callbacks.onLanMatchStarted?.('host');
+    this.callbacks.onCallout({
+      text: '🌐 局域网对战开始!',
+      subtext: `${this.lanHostName} vs ${this.lanGuestName}（${cfg.bestOfGames}局/${cfg.targetPoints}分）`,
+      tone: 'gold',
+      durationMs: 1600,
+    });
+    this.emitHud();
+  }
+
+  private beginLanGuestMatch(config: LanMatchConfig, hostName: string, guestName: string): void {
+    this.mode = 'lan';
+    this.lanRole = 'guest';
+    this.lanConfig = config;
+    this.lanHostName = hostName || config.hostName || '主机 P1';
+    this.lanGuestName = guestName || this.lanGuestName;
+    this.inLobby = false;
+    this.paused = false;
+    this.lanWaitingRematch = false;
+    this.lanOpponentRematch = false;
+    this.lanSendAccum = 0;
+    this.feverEnergy = 0;
+    this.p2FeverEnergy = 0;
+    this.sessionMaxSpeedKmh = 0;
+    this.sessionMaxSpinRev = 0;
+    this.ballVisuals.clearTrail();
+    this.ball = createBallState();
+    this.recentLandings = [];
+    this.sceneManager.setArenaScoreboardVisible(true);
+    this.sceneManager.setPerspectiveSide('far', true);
+    this.sceneManager.applyTableTheme(getTableTheme(this.profile.getData().equippedTheme));
+    this.playerPaddleVis.setOpacity(1);
+    this.aiPaddleVis.setOpacity(this.settings.paddleOpacity);
+    this.aiPaddleVis.setRivalColor('#38bdf8');
+    this.aiPaddleVis.setScaleMultiplier(1.0);
+    this.playerPaddleVis.setScaleMultiplier(1.0);
+    this.refereeVis.setVisible(true);
+    this.refereeVis.setStanding(false);
+    this.guestMatchSnapshot = {
+      phase: 'SERVE_READY',
+      playerScore: 0,
+      aiScore: 0,
+      targetPoints: config.targetPoints,
+      bestOfGames: config.bestOfGames,
+      playerGames: 0,
+      aiGames: 0,
+      currentGameNumber: 1,
+      gameHistory: [],
+      server: 'player',
+      isDeuce: false,
+      isMatchPoint: false,
+      winner: null,
+      rallyHits: 0,
+      longestRally: 0,
+      servePrompt: null,
+      rivalLabel: this.lanHostName,
+    };
+    this.remoteHostPaddle.pos = { x: 0, y: 1.02, z: 1.42 };
+    this.remoteHostPaddle.prevPos = { x: 0, y: 1.02, z: 1.42 };
+    this.remoteHostTargetPos = { x: 0, y: 1.02, z: 1.42 };
+    this.callbacks.onCloseResult?.();
+    this.callbacks.onLanMatchStarted?.('guest');
+    this.callbacks.onCallout({
+      text: '🌐 已进入对局!',
+      subtext: `你（远端）vs ${this.lanHostName}（${config.bestOfGames}局/${config.targetPoints}分）`,
+      tone: 'gold',
+      durationMs: 1600,
+    });
+    this.emitHud();
+  }
+
+  private sendLanEvent(packet: LanEventPacket): void {
+    if (this.mode === 'lan' && this.lanRole === 'host') {
+      this.lanClient.send(packet);
+    }
+  }
+
+  private applyLanGuestInput(packet: LanGuestInputPacket): void {
+    this.remoteGuestTargetPos = { x: packet.p[0], y: packet.p[1], z: packet.p[2] };
+    this.remoteGuestTargetVel = { x: packet.v[0], y: packet.v[1], z: packet.v[2] };
+    this.remoteGuestTargetNormal = { x: packet.n[0], y: packet.n[1], z: packet.n[2] };
+    this.remoteGuestPaddle.isForehand = Boolean(packet.fh);
+    this.remoteGuestDropShot = Boolean(packet.ds);
+    this.remoteGuestSpinCmd = packet.sc || 'none';
+    this.remoteGuestServeSpinKey = packet.sk || 'none';
+  }
+
+  private handleLanGuestServeAction(packet: LanGuestServeActionPacket): void {
+    if (this.matchMode.server !== 'ai') return;
+    const cfg = this.lanConfig;
+    if (packet.action === 'toss' && this.matchMode.phase === 'SERVE_READY') {
+      if (
+        this.matchMode.triggerPlayerToss(
+          this.ball,
+          this.remoteGuestPaddle.pos.x,
+          this.remoteGuestPaddle.pos.z,
+          false,
+          Boolean(packet.highToss),
+        )
+      ) {
+        this.ballVisuals.clearTrail();
+        this.handleServeTossVisuals(Boolean(packet.highToss));
+        this.sendLanEvent({
+          type: 'lan_event',
+          ev: 'serve_toss',
+          point: serializeVec3(this.ball.pos),
+          highToss: Boolean(packet.highToss),
+        });
+      }
+    } else if (packet.action === 'strike' && this.matchMode.isTossStrikeWindowOpen()) {
+      const res = this.matchMode.strikeTossedBallNow(
+        this.ball,
+        this.remoteGuestPaddle.vel.x,
+        this.remoteGuestPaddle.vel.y,
+        this.settings.assistLevel,
+        packet.spinKey || this.remoteGuestServeSpinKey,
+        'mouse',
+        Boolean(cfg?.realisticSpin),
+      );
+      if (res.served) {
+        this.handleServeLaunchedVisuals(
+          res.impactSpeed,
+          res.tangentialSpeed,
+          res.perfect,
+          res.serveSpinLabel,
+          packet.spinKey || this.remoteGuestServeSpinKey,
+        );
+        this.sendLanEvent({
+          type: 'lan_event',
+          ev: 'serve_launch',
+          point: serializeVec3(this.ball.pos),
+          owner: 'ai',
+          impactSpeed: res.impactSpeed,
+          tangentialSpeed: res.tangentialSpeed,
+          isPerfect: res.perfect,
+          spinLabel: res.serveSpinLabel,
+        });
+      }
+    }
+  }
+
+  private sendLanStatePacket(playerPaddle: PaddleState): void {
+    const packet: LanStatePacket = {
+      type: 'lan_state',
+      t: performance.now(),
+      ball: serializeBall(this.ball),
+      hostPaddle: serializePaddle(playerPaddle),
+      match: {
+        ph: this.matchMode.phase,
+        ps: this.matchMode.playerScore,
+        as: this.matchMode.aiScore,
+        tp: this.matchMode.targetPoints,
+        bo: this.matchMode.bestOfGames,
+        pg: this.matchMode.playerGames,
+        ag: this.matchMode.aiGames,
+        gh: this.matchMode.gameHistory.map((g) => [g.player, g.ai]),
+        sv: this.matchMode.server,
+        de: this.matchMode.getIsDeuce(),
+        mp: this.matchMode.getIsMatchPoint(),
+        wn: this.matchMode.winner,
+        rh: this.matchMode.rallyHits,
+        lr: this.matchMode.longestRally,
+        ht: this.matchMode.getIsHighToss(),
+        pw: this.matchMode.isPerfectTossWindow(),
+        sw: this.matchMode.isTossStrikeWindowOpen(),
+      },
+      tele: { ...this.telemetry },
+      p1Fever: Math.round(this.feverEnergy),
+      p2Fever: Math.round(this.p2FeverEnergy),
+    };
+    this.lanClient.send(packet);
+  }
+
+  private applyLanStatePacket(packet: LanStatePacket): void {
+    const wb = packet.ball;
+    const prevVz = this.ball.vel.z;
+    const newVz = wb.v[2];
+    const snapHard =
+      !this.ball.active ||
+      !wb.a ||
+      Math.sign(prevVz) !== Math.sign(newVz) ||
+      Math.hypot(wb.p[0] - this.ball.pos.x, wb.p[1] - this.ball.pos.y, wb.p[2] - this.ball.pos.z) > 0.35;
+
+    if (snapHard) {
+      this.ball.pos = { x: wb.p[0], y: wb.p[1], z: wb.p[2] };
+    } else {
+      this.ball.pos.x += (wb.p[0] - this.ball.pos.x) * 0.65;
+      this.ball.pos.y += (wb.p[1] - this.ball.pos.y) * 0.65;
+      this.ball.pos.z += (wb.p[2] - this.ball.pos.z) * 0.65;
+    }
+    this.ball.vel = { x: wb.v[0], y: wb.v[1], z: wb.v[2] };
+    this.ball.spin = { x: wb.s[0], y: wb.s[1], z: wb.s[2] };
+    this.ball.active = wb.a;
+    this.ball.resting = wb.r;
+    this.ball.fadeOut = wb.f;
+    this.ball.lastHitBy = wb.lb;
+    this.ball.bouncesOnPlayer = wb.bp;
+    this.ball.bouncesOnAI = wb.ba;
+    this.ball.hitNet = wb.hn;
+    this.ball.isServeBall = wb.sv;
+    this.ball.isFeverShot = wb.fv;
+    this.ball.isPerfectServe = wb.ps;
+    this.ball.isDropShot = wb.ds;
+    this.ball.skillColor = wb.sc;
+
+    this.remoteHostTargetPos = {
+      x: packet.hostPaddle.p[0],
+      y: packet.hostPaddle.p[1],
+      z: packet.hostPaddle.p[2],
+    };
+    this.remoteHostTargetVel = {
+      x: packet.hostPaddle.v[0],
+      y: packet.hostPaddle.v[1],
+      z: packet.hostPaddle.v[2],
+    };
+    this.remoteHostTargetNormal = {
+      x: packet.hostPaddle.n[0],
+      y: packet.hostPaddle.n[1],
+      z: packet.hostPaddle.n[2],
+    };
+    this.remoteHostPaddle.isForehand = packet.hostPaddle.fh;
+
+    const wm = packet.match;
+    let servePrompt: string | null = null;
+    if (wm.ph === 'SERVE_READY' && wm.sv === 'ai') {
+      servePrompt = this.paddleController.isTouchMode()
+        ? '轻点画面 / 右下「发球」抛球'
+        : '单击左键 / 空格 抛球（长按高抛）';
+    } else if (wm.ph === 'SERVE_TOSS' && wm.sv === 'ai') {
+      servePrompt = wm.pw
+        ? '⚡ 完美时机！点击/挥拍击球！'
+        : '球已抛起！点击或挥拍发球';
+    }
+    this.guestMatchSnapshot = {
+      phase: wm.ph,
+      playerScore: wm.ps,
+      aiScore: wm.as,
+      targetPoints: wm.tp,
+      bestOfGames: wm.bo,
+      playerGames: wm.pg,
+      aiGames: wm.ag,
+      currentGameNumber: wm.ph === 'MATCH_OVER' ? wm.gh.length : wm.gh.length + 1,
+      gameHistory: wm.gh.map(([player, ai]) => ({ player, ai })),
+      server: wm.sv,
+      isDeuce: wm.de,
+      isMatchPoint: wm.mp,
+      winner: wm.wn,
+      rallyHits: wm.rh,
+      longestRally: wm.lr,
+      servePrompt,
+      rivalLabel: this.lanHostName,
+    };
+    this.guestStrikeWindowOpen = wm.sw;
+    this.guestPerfectWindowOpen = wm.pw;
+
+    this.telemetry = { ...packet.tele };
+    this.feverEnergy = packet.p2Fever;
+    this.p2FeverEnergy = packet.p1Fever;
+  }
+
+  private guestStrikeWindowOpen = false;
+  private guestPerfectWindowOpen = false;
+
+  private applyLanEventPacket(packet: LanEventPacket): void {
+    const pt = packet.point
+      ? { x: packet.point[0], y: packet.point[1], z: packet.point[2] }
+      : { x: this.ball.pos.x, y: this.ball.pos.y, z: this.ball.pos.z };
+    switch (packet.ev) {
+      case 'paddle': {
+        const isMe = packet.owner === 'ai';
+        (isMe ? this.aiPaddleVis : this.playerPaddleVis).triggerImpactFlash();
+        (isMe ? this.aiPaddleVis : this.playerPaddleVis).triggerAction(
+          packet.isFever ? 'ultimate' : packet.isDrop ? 'drop_shot' : 'drive',
+          pt.x >= 0 ? 1 : -1,
+        );
+        if (packet.isFever) {
+          this.sound.playFeverSmash();
+          this.sceneManager.addCameraShake(0.04);
+          this.effects.spawnImpactBurst(pt, '#fbbf24', 24, 4.4);
+        } else {
+          this.sound.playPaddleHit(packet.impactSpeed ?? 6, packet.tangentialSpeed ?? 3, {
+            panX: Math.max(-0.75, Math.min(0.75, -pt.x / 0.85)),
+            isFarSide: !isMe,
+          });
+          this.effects.spawnImpactBurst(pt, packet.isDrop ? '#38bdf8' : '#fde68a', 10, 2.4);
+        }
+        break;
+      }
+      case 'table':
+      case 'table_edge':
+        this.sound.playTableBounce(packet.impactSpeed ?? 3, packet.ev === 'table_edge', {
+          panX: Math.max(-0.75, Math.min(0.75, -pt.x / 0.85)),
+          isFarSide: pt.z > 0,
+        });
+        this.effects.spawnTableRipple(pt, packet.ev === 'table_edge' ? '#f59e0b' : '#93c5fd');
+        this.recentLandings.push({ x: pt.x, z: pt.z, by: this.ball.lastHitBy });
+        if (this.recentLandings.length > 10) this.recentLandings.shift();
+        break;
+      case 'net':
+      case 'net_cord':
+        this.sound.playNetHit(packet.ev === 'net_cord');
+        this.effects.spawnImpactBurst(pt, '#e2e8f0', 6, 1.2);
+        break;
+      case 'serve_toss':
+        this.ballVisuals.clearTrail();
+        this.sound.playBallToss();
+        this.effects.spawnImpactBurst(pt, packet.highToss ? '#fbbf24' : '#38bdf8', 10, 2.0);
+        break;
+      case 'serve_launch':
+        this.sound.playPaddleHit(packet.impactSpeed ?? 6.5, packet.tangentialSpeed ?? 4, {
+          panX: Math.max(-0.75, Math.min(0.75, -pt.x / 0.85)),
+          isFarSide: packet.owner !== 'ai',
+        });
+        if (packet.isPerfect) {
+          this.sound.playTargetHit(true, 4);
+          this.effects.spawnImpactBurst(pt, '#38bdf8', 22, 3.8);
+          this.callbacks.onCallout({
+            text: packet.spinLabel ? `⚡ 完美 · ${packet.spinLabel}` : '⚡ PERFECT SERVE!',
+            tone: 'gold',
+            durationMs: 1000,
+          });
+        }
+        break;
+      case 'point': {
+        const iWon = packet.winner === 'ai';
+        this.sound.playPointEvent(iWon);
+        this.refereeVis.signalPoint(packet.winner ?? 'player');
+        if ((packet.rallyHits ?? 0) >= 5) this.sceneManager.triggerCrowdCheer();
+        break;
+      }
+      case 'game_over':
+        this.sound.playCrowdCheer(false);
+        break;
+      case 'match_over': {
+        const iWon = packet.winner === 'ai';
+        this.sound.playCrowdCheer(true);
+        this.lanWaitingRematch = false;
+        this.lanOpponentRematch = false;
+        const gh = packet.gameHistory ?? [];
+        const scoreText =
+          (this.lanConfig?.bestOfGames ?? 3) > 1
+            ? `大比分 ${packet.aiGames ?? 0}:${packet.playerGames ?? 0}（${gh.map((g) => `${g.ai}-${g.player}`).join(' / ')}）`
+            : `${packet.aiScore ?? 0} : ${packet.playerScore ?? 0}`;
+        this.callbacks.onResultSummary({
+          mode: 'lan',
+          won: iWon,
+          headline: iWon ? '🏆 对战获胜!' : `惜败 ${this.lanHostName}`,
+          subtitle: `局域网联机 · ${this.lanConfig?.bestOfGames ?? 3}局${Math.ceil((this.lanConfig?.bestOfGames ?? 3) / 2)}胜制`,
+          scoreText,
+          coinsEarned: 0,
+          xpEarned: 0,
+          maxSpeedKmh: Math.round(packet.maxSpeedKmh ?? this.telemetry.speedKmh),
+          maxSpinRev: Math.round(packet.maxSpinRev ?? this.telemetry.spinRevPerSec),
+          highlightStatLabel: '最长对拉',
+          highlightStatValue: `${packet.longestRally ?? 0} 拍`,
+          newAchievements: [],
+          nextTourStage: null,
+        });
+        break;
+      }
+      case 'callout':
+        if (packet.calloutText) {
+          this.callbacks.onCallout({
+            text: packet.calloutText,
+            subtext: packet.calloutSub,
+            tone: packet.calloutTone ?? 'info',
+            durationMs: 1100,
+          });
+        }
+        break;
+    }
   }
 
   setPaused(paused: boolean): void {
@@ -965,6 +1714,16 @@ export class GameEngine {
       return;
     }
 
+    if (mode !== 'lan' && this.lanRole) {
+      if (this.lanRole === 'host') void this.lanClient.stopHostSession();
+      else this.lanClient.disconnect();
+      this.lanRole = null;
+      this.lanConnected = false;
+      this.lanRttMs = null;
+    }
+    this.sceneManager.setPerspectiveSide('near', true);
+    this.playerPaddleVis.setOpacity(this.settings.paddleOpacity);
+    this.aiPaddleVis.setOpacity(1);
     this.mode = mode;
     this.inLobby = false;
     this.paused = false;
@@ -1223,6 +1982,15 @@ export class GameEngine {
       this.skipReplay();
       return;
     }
+    if (this.mode === 'lan' && this.lanRole === 'guest') {
+      const spinKey = this.paddleController.getActiveServeSpinKey();
+      if (this.guestMatchSnapshot.phase === 'SERVE_READY' && this.guestMatchSnapshot.server === 'ai') {
+        this.lanClient.send({ type: 'guest_serve_action', action: 'toss', highToss: false, spinKey });
+      } else if (this.guestMatchSnapshot.phase === 'SERVE_TOSS' && this.guestMatchSnapshot.server === 'ai') {
+        this.lanClient.send({ type: 'guest_serve_action', action: 'strike', highToss: false, spinKey });
+      }
+      return;
+    }
     const pad =
       this.mode === 'versus' && this.matchMode.server === 'ai'
         ? this.p2PaddleController.getState()
@@ -1233,6 +2001,7 @@ export class GameEngine {
       this.mode === 'tour' ||
       this.mode === 'roguelike' ||
       this.mode === 'versus' ||
+      (this.mode === 'lan' && this.lanRole === 'host') ||
       (this.mode === 'tutorial' && !this.tutorialFeedActive);
 
     if (isServeMode) {
@@ -1691,12 +2460,20 @@ export class GameEngine {
       this.sceneManager.setReplayCamera(false);
     }
 
+    if (this.mode === 'lan' && this.lanRole === 'guest') {
+      this.frameLanGuest(nowSec, dt);
+      return;
+    }
+
+    const isLanHost = this.mode === 'lan' && this.lanRole === 'host';
     const isVersus = this.mode === 'versus';
     const isRogue = this.mode === 'roguelike';
     const isTutorial = this.mode === 'tutorial';
     const isTutorialServe = isTutorial && !this.tutorialFeedActive;
-    const isMatchLike = this.mode === 'match' || this.mode === 'tour' || isVersus || isRogue;
-    const effectiveRealSpin = this.getEffectiveRealisticSpin();
+    const isMatchLike = this.mode === 'match' || this.mode === 'tour' || isVersus || isRogue || isLanHost;
+    const effectiveRealSpin = isLanHost
+      ? Boolean(this.lanConfig?.realisticSpin)
+      : this.getEffectiveRealisticSpin();
     const useCamera =
       isVersus ||
       this.settings.controlMode === 'camera' ||
@@ -1760,6 +2537,27 @@ export class GameEngine {
       );
 
     // 2b. Player 2 paddle (in versus mode, ALWAYS hybrid camera with inverted horizontal axis)
+    // 2b. Player 2 paddle (in versus mode, ALWAYS hybrid camera; in LAN host, interpolate remote guest!)
+    if (isLanHost) {
+      const rp = this.remoteGuestPaddle;
+      rp.prevPos.x = rp.pos.x;
+      rp.prevPos.y = rp.pos.y;
+      rp.prevPos.z = rp.pos.z;
+      rp.prevNormal.x = rp.normal.x;
+      rp.prevNormal.y = rp.normal.y;
+      rp.prevNormal.z = rp.normal.z;
+      const alpha = Math.min(1, dt * 28);
+      rp.pos.x += (this.remoteGuestTargetPos.x - rp.pos.x) * alpha;
+      rp.pos.y += (this.remoteGuestTargetPos.y - rp.pos.y) * alpha;
+      rp.pos.z += (this.remoteGuestTargetPos.z - rp.pos.z) * alpha;
+      rp.vel.x = this.remoteGuestTargetVel.x;
+      rp.vel.y = this.remoteGuestTargetVel.y;
+      rp.vel.z = this.remoteGuestTargetVel.z;
+      rp.normal.x = this.remoteGuestTargetNormal.x;
+      rp.normal.y = this.remoteGuestTargetNormal.y;
+      rp.normal.z = this.remoteGuestTargetNormal.z;
+    }
+
     const p2Update = isVersus
       ? this.p2PaddleController.update(
           nowSec,
@@ -1863,11 +2661,15 @@ export class GameEngine {
         }
       }
 
-      const activeServerPad =
-        isVersus && this.matchMode.server === 'ai' && p2Update ? p2Update.paddle : playerPaddle;
+      const activeServerPad = isLanHost && this.matchMode.server === 'ai'
+        ? this.remoteGuestPaddle
+        : isVersus && this.matchMode.server === 'ai' && p2Update
+          ? p2Update.paddle
+          : playerPaddle;
       const { requestAIServe } = this.matchMode.tick(simDt, this.ball, activeServerPad.pos.x);
       if (
         !isVersus &&
+        !isLanHost &&
         !isTutorialServe &&
         requestAIServe &&
         this.aiOpponent.performServe(this.ball, aiDiff, effectiveRealSpin)
@@ -1883,11 +2685,15 @@ export class GameEngine {
         });
       }
 
-      const serverIsP2 = isVersus && this.matchMode.server === 'ai';
+      const serverIsP2 = (isVersus || isLanHost) && this.matchMode.server === 'ai';
       const serverTossTriggered = serverIsP2
-        ? Boolean(p2Update?.tossTriggered || tossTriggered)
+        ? isLanHost
+          ? false
+          : Boolean(p2Update?.tossTriggered || tossTriggered)
         : tossTriggered;
-      const spinKey = this.paddleController.getActiveServeSpinKey();
+      const spinKey = serverIsP2 && isLanHost
+        ? this.remoteGuestServeSpinKey
+        : this.paddleController.getActiveServeSpinKey();
 
       if (
         this.matchMode.phase === 'SERVE_READY' &&
@@ -1907,14 +2713,22 @@ export class GameEngine {
             this.replayManager.resetPointMeta();
             this.ballVisuals.clearTrail();
             this.handleServeTossVisuals(serverIsP2 ? Boolean(p2Update?.highToss) : highToss);
+            if (isLanHost) {
+              this.sendLanEvent({
+                type: 'lan_event',
+                ev: 'serve_toss',
+                point: serializeVec3(this.ball.pos),
+                highToss: serverIsP2 ? Boolean(p2Update?.highToss) : highToss,
+              });
+            }
           }
         }
       } else if (
         this.matchMode.phase === 'SERVE_TOSS' &&
-        (this.matchMode.server === 'player' || isVersus)
+        (this.matchMode.server === 'player' || isVersus || isLanHost)
       ) {
         if (this.matchMode.isTossStrikeWindowOpen()) {
-          const ctrlMode = serverIsP2 ? 'camera' : this.settings.controlMode;
+          const ctrlMode = serverIsP2 ? (isLanHost ? 'mouse' : 'camera') : this.settings.controlMode;
           const hit = this.matchMode.tryHitTossedServe(
             this.ball,
             activeServerPad,
@@ -1933,6 +2747,18 @@ export class GameEngine {
               hit.serveSpinLabel,
               spinKey,
             );
+            if (isLanHost) {
+              this.sendLanEvent({
+                type: 'lan_event',
+                ev: 'serve_launch',
+                point: serializeVec3(this.ball.pos),
+                owner: this.matchMode.server,
+                impactSpeed: hit.impactSpeed,
+                tangentialSpeed: hit.tangentialSpeed,
+                isPerfect: hit.perfect,
+                spinLabel: hit.serveSpinLabel,
+              });
+            }
           } else if (serverTossTriggered) {
             const clickHit = this.matchMode.strikeTossedBallNow(
               this.ball,
@@ -1953,12 +2779,24 @@ export class GameEngine {
                 clickHit.serveSpinLabel,
                 spinKey,
               );
+              if (isLanHost) {
+                this.sendLanEvent({
+                  type: 'lan_event',
+                  ev: 'serve_launch',
+                  point: serializeVec3(this.ball.pos),
+                  owner: this.matchMode.server,
+                  impactSpeed: clickHit.impactSpeed,
+                  tangentialSpeed: clickHit.tangentialSpeed,
+                  isPerfect: clickHit.perfect,
+                  spinLabel: clickHit.serveSpinLabel,
+                });
+              }
             }
           }
         }
       }
 
-      if (!isVersus && !isTutorialServe) {
+      if (!isVersus && !isLanHost && !isTutorialServe) {
         this.aiOpponent.update(
           simDt,
           this.ball,
@@ -1984,8 +2822,13 @@ export class GameEngine {
     }
 
     // 4. Fixed physics loop
-    const farPaddle = isVersus && p2Update ? p2Update.paddle : this.aiOpponent.getState();
+    const farPaddle = isLanHost
+      ? this.remoteGuestPaddle
+      : isVersus && p2Update
+        ? p2Update.paddle
+        : this.aiOpponent.getState();
     const useTwoPaddles = isMatchLike && !isTutorialServe;
+    const isHumanP2 = isVersus || isLanHost;
 
     if (this.hitStopTimer > 0) {
       this.hitStopTimer = Math.max(0, this.hitStopTimer - dt);
@@ -2025,8 +2868,13 @@ export class GameEngine {
       const activeRubbers = !isVersus ? this.getActiveRubbers() : undefined;
       const playerUltArmed =
         !isVersus &&
+        !isLanHost &&
         this.isFeverReady('player') &&
         (this.armedSkill === 'ultimate' || this.shouldAutoFireFever());
+      const hostFeverReady =
+        isLanHost && Boolean(this.lanConfig?.feverEnabled) && this.feverEnergy >= 100;
+      const guestFeverReady =
+        isLanHost && Boolean(this.lanConfig?.feverEnabled) && this.p2FeverEnergy >= 100;
       const spinBoostMult = isRogue ? this.rogueMode.getSpinBoostMult() : 1.0;
       const rallyAccelBoost =
         isRogue && this.rogueMode.getPerkStacks('accelerate_rally') > 0
@@ -2083,29 +2931,31 @@ export class GameEngine {
           netCooldown: this.netCooldown,
           assistLevel: this.settings.assistLevel,
           targets: this.mode === 'arcade' ? this.arcadeMode.targets : undefined,
-          feverReady: playerUltArmed,
+          feverReady: isLanHost ? hostFeverReady : playerUltArmed,
           dropShot: playerDropShot,
           rallySpinCommand: playerSpinCmd,
-          activeSkillShot,
+          activeSkillShot: isLanHost ? 'none' : activeSkillShot,
           spinBoostMult,
           speedBoostMult,
-          paddleTrait: activeTrait,
-          forehandRubber: activeRubbers?.fh,
-          backhandRubber: activeRubbers?.bh,
+          paddleTrait: isLanHost ? undefined : activeTrait,
+          forehandRubber: isLanHost ? undefined : activeRubbers?.fh,
+          backhandRubber: isLanHost ? undefined : activeRubbers?.bh,
           rallyHits: this.matchMode.rallyHits,
           lastPlayerShotWasChop: this.lastPlayerShotWasChop,
           bulletTimeActive,
-          aiPaddlePosX: isMatchLike && !isVersus ? farPaddle.pos.x : undefined,
-          aiPaddlePosZ: isMatchLike && !isVersus ? farPaddle.pos.z : undefined,
-          isP2Human: isVersus,
-          p2FeverReady: isVersus && this.isFeverReady('ai'),
+          aiPaddlePosX: isMatchLike && !isHumanP2 ? farPaddle.pos.x : undefined,
+          aiPaddlePosZ: isMatchLike && !isHumanP2 ? farPaddle.pos.z : undefined,
+          isP2Human: isHumanP2,
+          p2FeverReady: isLanHost ? guestFeverReady : isVersus && this.isFeverReady('ai'),
+          p2DropShot: isLanHost ? this.remoteGuestDropShot : undefined,
+          p2RallySpinCommand: isLanHost ? this.remoteGuestSpinCmd : undefined,
           ignorePlayerPaddle:
             isDeadPhase ||
             ((isMatchLike || isTutorialServe) &&
               (this.matchMode.phase === 'SERVE_TOSS' || this.matchMode.phase === 'SERVE_READY')),
           ignoreAIPaddle: isDeadPhase
             ? true
-            : isVersus
+            : isHumanP2
               ? this.matchMode.phase === 'SERVE_TOSS' || this.matchMode.phase === 'SERVE_READY'
               : this.ball.bouncesOnAI < 1 || this.ball.lastHitBy === 'ai',
           realisticSpin: effectiveRealSpin,
@@ -2115,7 +2965,21 @@ export class GameEngine {
         this.netCooldown = colRes.netCooldown;
 
         for (const ev of colRes.events) {
-          this.handleCollisionVisualsAndAudio(ev, aiDiff, isMatchLike, isVersus);
+          this.handleCollisionVisualsAndAudio(ev, aiDiff, isMatchLike, isHumanP2);
+          if (isLanHost) {
+            if (ev.type === 'paddle' || ev.type === 'table' || ev.type === 'table_edge' || ev.type === 'net' || ev.type === 'net_cord') {
+              this.sendLanEvent({
+                type: 'lan_event',
+                ev: ev.type,
+                point: serializeVec3(ev.point),
+                owner: ev.owner,
+                impactSpeed: ev.impactSpeed,
+                tangentialSpeed: ev.tangentialSpeed,
+                isFever: ev.isFeverSmash,
+                isDrop: ev.isDropShot,
+              });
+            }
+          }
           if (isMatchLike) {
             this.matchMode.handleCollisionEvent(ev, this.ball);
           } else if (isTutorialServe) {
@@ -2319,6 +3183,153 @@ export class GameEngine {
     } else {
       this.sceneManager.render();
     }
+
+    if (isLanHost) {
+      this.lanSendAccum += dt;
+      if (this.lanSendAccum >= 1 / 60) {
+        this.lanSendAccum = 0;
+        this.sendLanStatePacket(playerPaddle);
+      }
+    }
+
+    this.hudTimer += dt;
+    if (this.hudTimer >= 0.05) {
+      this.hudTimer = 0;
+      this.emitHud();
+    }
+  }
+
+  private frameLanGuest(nowSec: number, dt: number): void {
+    const effReal = Boolean(this.lanConfig?.realisticSpin);
+    const incomingIntercept =
+      this.ball.active && this.ball.vel.z < -0.35
+        ? predictInterceptAtZ(
+            this.ball.pos,
+            this.ball.vel,
+            this.ball.spin,
+            -1.42,
+            1.4,
+            1 / 120,
+            effReal,
+          )
+        : null;
+
+    this.paddleController.setServeHoldMode(
+      this.guestMatchSnapshot.phase === 'SERVE_READY' &&
+        this.guestMatchSnapshot.server === 'ai',
+    );
+    const { paddle: myPad, tossTriggered, highToss } = this.paddleController.update(
+      nowSec,
+      dt,
+      'mouse',
+      this.settings.handedness,
+      this.settings.sensitivity,
+      null,
+      {
+        assistLevel: this.settings.assistLevel,
+        verticalMagnet: this.settings.verticalMagnet,
+        ball: this.ball,
+        intercept: incomingIntercept,
+        invertHorizontal: true,
+        planeZ: -1.42,
+        projectPointerToZ: (nx, ny, z) => this.sceneManager.screenToWorldOnPlaneZ(nx, ny, z),
+      },
+    );
+
+    // Dead-reckon ball smoothly between authoritative host packets
+    if (this.ball.active && !this.ball.resting) {
+      integrateBallRK4(this.ball.pos, this.ball.vel, this.ball.spin, Math.min(dt, 0.032), effReal);
+    }
+
+    // Smooth remote Host paddle
+    const hp = this.remoteHostPaddle;
+    hp.prevPos.x = hp.pos.x;
+    hp.prevPos.y = hp.pos.y;
+    hp.prevPos.z = hp.pos.z;
+    const alpha = Math.min(1, dt * 28);
+    hp.pos.x += (this.remoteHostTargetPos.x - hp.pos.x) * alpha;
+    hp.pos.y += (this.remoteHostTargetPos.y - hp.pos.y) * alpha;
+    hp.pos.z += (this.remoteHostTargetPos.z - hp.pos.z) * alpha;
+    hp.vel.x = this.remoteHostTargetVel.x;
+    hp.vel.y = this.remoteHostTargetVel.y;
+    hp.vel.z = this.remoteHostTargetVel.z;
+    hp.normal.x = this.remoteHostTargetNormal.x;
+    hp.normal.y = this.remoteHostTargetNormal.y;
+    hp.normal.z = this.remoteHostTargetNormal.z;
+
+    const spinKey = this.paddleController.getActiveServeSpinKey();
+    if (tossTriggered && this.guestMatchSnapshot.server === 'ai') {
+      if (this.guestMatchSnapshot.phase === 'SERVE_READY') {
+        this.lanClient.send({ type: 'guest_serve_action', action: 'toss', highToss, spinKey });
+      } else if (this.guestMatchSnapshot.phase === 'SERVE_TOSS' && this.guestStrikeWindowOpen) {
+        this.lanClient.send({ type: 'guest_serve_action', action: 'strike', highToss, spinKey });
+      }
+    }
+
+    this.lanSendAccum += dt;
+    if (this.lanSendAccum >= 1 / 60) {
+      this.lanSendAccum = 0;
+      this.lanClient.send({
+        type: 'guest_input',
+        t: performance.now(),
+        p: serializeVec3(myPad.pos),
+        v: serializeVec3(myPad.vel),
+        n: serializeVec3(myPad.normal),
+        fh: myPad.isForehand,
+        ds: this.paddleController.isDropShotRequested(),
+        sc: this.paddleController.getRallySpinCommand(),
+        sk: spinKey,
+      });
+    }
+
+    const landing =
+      this.ball.active && this.ball.vel.z < -0.5
+        ? predictTableLanding(this.ball.pos, this.ball.vel, this.ball.spin, 1.6, 1 / 120, effReal)
+        : null;
+    const isServeReady =
+      this.guestMatchSnapshot.phase === 'SERVE_READY' && this.guestMatchSnapshot.server === 'ai';
+    const isServeToss =
+      this.guestMatchSnapshot.phase === 'SERVE_TOSS' && this.guestMatchSnapshot.server === 'ai';
+    const inStrikeWindow =
+      this.ball.active && this.ball.vel.z < -0.3 && this.ball.pos.z < -0.85 && this.ball.pos.z > -1.65;
+    const reticleAligned =
+      incomingIntercept !== null &&
+      Math.hypot(myPad.pos.x - incomingIntercept.pos.x, myPad.pos.y - incomingIntercept.pos.y) <= 0.24;
+
+    this.ballVisuals.update(
+      dt,
+      nowSec,
+      this.ball,
+      landing,
+      this.settings.showLandingHint,
+      this.settings.showStrikeReticle,
+      isServeReady,
+      incomingIntercept,
+      reticleAligned,
+      isServeToss,
+      isServeToss && this.guestStrikeWindowOpen,
+      isServeToss && this.guestPerfectWindowOpen,
+    );
+    this.aiPaddleVis.setStrikeZoneGlow(inStrikeWindow);
+    this.aiPaddleVis.setFeverGlow(Boolean(this.lanConfig?.feverEnabled) && this.feverEnergy >= 100);
+    this.aiPaddleVis.update(dt, myPad, true, nowSec);
+    this.playerPaddleVis.setFeverGlow(Boolean(this.lanConfig?.feverEnabled) && this.p2FeverEnergy >= 100);
+    this.playerPaddleVis.update(dt, hp, true, nowSec);
+
+    this.refereeVis.updateScore(this.guestMatchSnapshot.playerScore, this.guestMatchSnapshot.aiScore);
+    this.refereeVis.update(dt, this.ball.pos.z, this.ball.active && !this.ball.resting);
+    this.sceneManager.updateArenaScoreboard(
+      this.lanHostName,
+      this.guestMatchSnapshot.playerScore,
+      'YOU',
+      this.guestMatchSnapshot.aiScore,
+      'LAN VERSUS',
+    );
+    this.effects.updateShield(false, nowSec);
+    this.effects.syncTargets([], false);
+    this.effects.update(dt);
+    this.sceneManager.updateCamera(dt, this.ball.pos.x);
+    this.sceneManager.render();
 
     this.hudTimer += dt;
     if (this.hudTimer >= 0.05) {
@@ -2684,8 +3695,8 @@ export class GameEngine {
               this.bulletTimeRemaining = Math.max(this.bulletTimeRemaining, 1.0);
             }
             this.callbacks.onCallout({
-              text: '🛡️ 破防! 准备扣杀机会球!',
-              subtext: '对手重心崩溃',
+              text: '🛡️ 破防! 对手步法失衡!',
+              subtext: '对手重心崩溃 · 移速下降',
               tone: 'gold',
               durationMs: 1150,
             });
@@ -2838,11 +3849,26 @@ export class GameEngine {
       },
       rogue: this.mode === 'roguelike' ? this.rogueMode.getSnapshot(this.shieldCharges) : undefined,
       telemetry: { ...this.telemetry, incomingSpinHint },
-      match: this.matchMode.getSnapshot(
-        this.settings.controlMode,
-        this.paddleController.getServeHoldProgress(),
-      ),
+      match:
+        this.mode === 'lan' && this.lanRole === 'guest'
+          ? this.guestMatchSnapshot
+          : this.matchMode.getSnapshot(
+              this.settings.controlMode,
+              this.paddleController.getServeHoldProgress(),
+            ),
       arcade: this.arcadeMode.getSnapshot(),
+      lan:
+        this.mode === 'lan' && this.lanRole
+          ? {
+              role: this.lanRole,
+              connected: this.lanConnected,
+              rttMs: this.lanRttMs,
+              hostName: this.lanHostName,
+              guestName: this.lanGuestName,
+              waitingRematch: this.lanWaitingRematch,
+              opponentRematchRequested: this.lanOpponentRematch,
+            }
+          : undefined,
       versus:
         this.mode === 'versus'
           ? {
